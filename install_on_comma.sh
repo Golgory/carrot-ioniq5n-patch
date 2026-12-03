@@ -14,6 +14,7 @@ else
   git clone "$PATCH_URL" "$PATCH_DIR"
 fi
 
+python3 "$PATCH_DIR/apply_patch.py" --repo "$OPENPILOT_DIR" --revert || true
 python3 "$PATCH_DIR/apply_patch.py" --repo "$OPENPILOT_DIR" --check
 python3 "$PATCH_DIR/apply_patch.py" --repo "$OPENPILOT_DIR"
 echo "설치 완료! C++ 파라미터/스키마 반영 및 당근웹 갱신을 위해 장치를 1회 재부팅해주세요."
