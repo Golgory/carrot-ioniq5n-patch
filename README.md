@@ -11,7 +11,12 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v4.2`)
+## 포함 패치 내역 (`v4.3`)
+- **고속도로 2,000 m 자동 깜박이 및 TBT 안정화 (`signal_road_policy.py`, `blink_tbt.py`, `desire_helper.py`)**:
+  - `carrot_navi` 데몬이 빈 하트비트(`connected=False`)를 발행할 때도 `carState.vehicleNaviLinkClass == 1` 폴백을 정상 사용해 고속도로 2,000 m 구간 자동 깜박이가 500 m로 잘리던 버그 수정
+  - `blink_tbt.py` 바깥쪽 차선 확률(`laneLineProbs[0]`/`[3]`) 기준을 `> 0.25` (또는 `roadEdge >= 3.2 m`)로 보정해 0.2초 단위 확인 타이머 리셋 제거(인접 경계선 `> 0.50`, 점선 `(10, 15, 30, 35)`, BSD/후방 15 m/전방 레이더는 엄격 유지)
+  - 이미 끝차로(`_is_last_lane`)이거나 실선/황색선 구간에서는 순수 ATC `preLaneChange` 화살표 및 알림을 억제해 "화살표는 뜨는데 차가 안 움직이는" 현상 해소(점선/감속차로 진입 시 즉시 자동 재무장)
+  - 사전 깜박이 예고 `1.0초` 정합 및 고속도로 분기 기본 상한속도 `PatchCanNooForkMaxSpeed` `80 km/h` 상향
 - `generator/hyundai/hyundai_canfd.dbc` + `hyundai_canfd_generated.dbc`: Ioniq 5 N 고속도로 램프 곡률(`0x4DC`, path=9)·램프 세그먼트(`0x4C1`, 예비) 추가 (scons DBC 재생성 안전 + 동적 `name_to_msg` 가드)
 - `car.capnp`: `CarState` 순정 CAN 회전/분기/목적지/좌후방/링크클래스 필드(`@133~@142`) 추가 (업스트림 번호 충돌 자동 사전 검사 포함)
 - `params_keys.h` + `carrot_settings.json`: 당근웹 설정 대분류 5번째 탭 **`패치(실험)`** (`PATCH_EXP`), 4개 소그룹 **21개** 실시간 ON/OFF·숫자 제어 항목
@@ -24,7 +29,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch
   - `PatchCanNonHighwayCurve` 기본 OFF 전환 + ON 시에도 `LinkClass=5` 국도는 `<= 55 km/h` 급커브에만 제한 작동
 - **차선변경 5중 안전게이트 + Ioniq 5 N 점선 코드 수정 (`atc_gap.py`, `side_state.py`, `carstate.py`, `desire_helper.py`, `blink_tbt.py`)**:
   - 아이오닉 5 N `CAM_0x362` 실출력 코드(`10` 백색 점선 / `30` 청색 점선)와 `15/35`를 모두 허용 `(10, 15, 30, 35)`하고 백색·황색·청색 실선(`11/12/14/2x/31/34`) 100% 차단
-  - 측전방 안전거리 `max(12 m, v_ego × 0.9 s)` + 전방 코너 레이더 체크, `0x162`/`0x1EA` 후방 15 m + OEM 도플러 BSD(`0x1BA`/`0x1E5`), **SPAS 깜박이 1.2초 사전 예고 의무화**
+  - 측전방 안전거리 `max(12 m, v_ego × 0.9 s)` + 전방 코너 레이더 체크, `0x162`/`0x1EA` 후방 15 m + OEM 도플러 BSD(`0x1BA`/`0x1E5`), **SPAS 깜박이 1.0초 사전 예고 의무화**
 - **클러스터·HUD 차선 종류 구분 & 콤마 4 UI 정돈 (`hyundaicanfd.py`, `mici/onroad/hud_renderer.py`, `mici/onroad/model_renderer.py`)**:
   - `CAR.HYUNDAI_IONIQ_5_N`을 `NON_DBC_CLUSTER_VALUE_CARS`/`DASHED_LANE_CARS`에 편입해 순정 클러스터 & HUD(`CcncClusterDisplay=1`)에 초록 점선(`10`)·백색 점선(`8`)·백색 실선(`2`)·황색/BSD 주황 실선(`4`)·미감지(`14`) 구분 표시 + C4 버스전용차선(`3x`) 하늘색 렌더링
   - 콤마 4(`mici`) 하단 물결 무늬(`speed_bg.png`) 제거, 속도/SET/기어/간격/`vNAVI`/타깃 속도·커브 배지 비중첩 정렬, 상단 디버그 잔상 제거, 우상단 `[L / R]` 실시간 차선 종류 배지 추가
