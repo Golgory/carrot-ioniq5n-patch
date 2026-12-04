@@ -2,6 +2,16 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN ADASIS v2 ATC, NOO & Safe Auto-Overtake Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v4.4 Upgrades (Comma 4 mici Lane vs Laneless Visual Color Distinction):
+  - FEATURE #7 (Comma 4 mici Lane vs Laneless Driving Path Color & Mode Pill):
+      * In mici/onroad/model_renderer.py, distinguish active Lane Mode (controlsState.activeLaneLine=True)
+        with a vivid Cyan-Blue driving path gradient (Ice-Blue when coasting/no-throttle) vs Laneless Mode
+        in classic Neon Green (Light Gray when coasting), while preserving experimental-mode heatmap and
+        invalidating the OverlayLayer cache immediately on mode transitions.
+      * In mici/onroad/hud_renderer.py (Clean HUD), display a compact color-coded mode pill ("레인모드"
+        cyan-blue / "레인리스" green; muted gray while disengaged) cleanly above the bottom-left speed card
+        with zero AABB overlap.
+
 v4.3 Upgrades (from Dec 4 PM 138.10 km / 198-segment real-world road-test analysis):
   - FIX #1 (Highway 2,000 m Auto-Blinker Heartbeat Trap — signal_road_policy.py):
       * On Comma 4 without an external phone nav app, carrot_navi daemon still publishes empty heartbeats
@@ -87,7 +97,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.04-ioniq5n-v4.3"
+PATCH_VERSION = "2026.12.04-ioniq5n-v4.4"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -1850,10 +1860,59 @@ HCANFD_LANES_NEW = """          _cluster_lane_car = car if (car != CAR.HYUNDAI_I
             values["LANELINE_RIGHT"] = lane_color if hud_control.rightLaneVisible else 0"""
 
 # ---------------------------------------------------------------------------
-# 16. mici/onroad/model_renderer.py (v4.2: Blue bus lane 3x color differentiation)
+# 16. mici/onroad/model_renderer.py (v4.2 bus lane 3x + v4.4 Lane vs Laneless path color)
 # ---------------------------------------------------------------------------
+MMODEL_LANE_PATH_COLORS_ANCHOR = """NO_THROTTLE_COLORS = [
+  rl.Color(242, 242, 242, 102), # HSLF(148/360, 0.0, 0.95, 0.4)
+  rl.Color(242, 242, 242, 89),  # HSLF(112/360, 0.0, 0.95, 0.35)
+  rl.Color(242, 242, 242, 0),   # HSLF(112/360, 0.0, 0.95, 0.0)
+]"""
+
+MMODEL_LANE_PATH_COLORS_ADD = """
+LANE_THROTTLE_COLORS = [  # [IONIQ5N_V44_LANE_PATH_COLORS]
+  rl.Color(0, 175, 255, 130),    # Vivid Cyan-Blue (Lane Mode active)
+  rl.Color(45, 225, 255, 105),
+  rl.Color(45, 225, 255, 0),
+]
+
+LANE_NO_THROTTLE_COLORS = [
+  rl.Color(145, 210, 255, 110),  # Soft Ice-Blue (Lane Mode coasting)
+  rl.Color(145, 210, 255, 85),
+  rl.Color(145, 210, 255, 0),
+]"""
+
+MMODEL_RENDER_KEY_OLD = """  def _render(self, rect: rl.Rectangle):
+    state = self._overlay_state
+    self._overlay.draw(rect, self._paint, state.key if state else None,
+                       enabled=state is not None and state.enabled, urgent=state is not None and state.urgent)"""
+
+MMODEL_RENDER_KEY_NEW = """  def _render(self, rect: rl.Rectangle):
+    state = self._overlay_state
+    _sm_m = getattr(ui_state, "sm", None)
+    _active_ll = bool(
+      _sm_m is not None and "controlsState" in _sm_m and _sm_m.valid["controlsState"]
+      and getattr(_sm_m["controlsState"], "activeLaneLine", False)
+    )  # [IONIQ5N_V44_MODEL_KEY]
+    _key = (state.key, _active_ll) if state is not None else None
+    self._overlay.draw(rect, self._paint, _key,
+                       enabled=state is not None and state.enabled, urgent=state is not None and state.urgent)"""
+
 MMODEL_LANE_COLOR_OLD = "        color = rl.Color(218, 202, 37, 220) if code >= 20 else rl.Color(255, 255, 255, 220)"
 MMODEL_LANE_COLOR_NEW = "        color = rl.Color(64, 175, 255, 225) if code >= 30 else rl.Color(218, 202, 37, 220) if code >= 20 else rl.Color(255, 255, 255, 220)  # [IONIQ5N_V42_LANE_COLOR]"
+
+MMODEL_DRAW_PATH_OLD = """      # Blend throttle/no throttle colors based on transition
+      blend_factor = round(self._blend_filter.x * 100) / 100
+      blended_colors = self._blend_colors(NO_THROTTLE_COLORS, THROTTLE_COLORS, blend_factor)"""
+
+MMODEL_DRAW_PATH_NEW = """      # Blend throttle/no throttle colors based on transition (Lane=Cyan-Blue, Laneless=Green)  # [IONIQ5N_V44_LANE_PATH]
+      _active_ll = bool(
+        "controlsState" in sm and sm.valid["controlsState"]
+        and getattr(sm["controlsState"], "activeLaneLine", False)
+      )
+      blend_factor = round(self._blend_filter.x * 100) / 100
+      _no_throt_cols = LANE_NO_THROTTLE_COLORS if _active_ll else NO_THROTTLE_COLORS
+      _throt_cols = LANE_THROTTLE_COLORS if _active_ll else THROTTLE_COLORS
+      blended_colors = self._blend_colors(_no_throt_cols, _throt_cols, blend_factor)"""
 
 # ---------------------------------------------------------------------------
 # 17. mici/onroad/hud_renderer.py (v4.2: Remove wavy speed_bg, align numbers, add L/R lane-type pill)
@@ -1866,6 +1925,7 @@ MHUD_INIT_ADD = """    self._patch_clean_mici_hud = True  # [IONIQ5N_V42_CLEAN_H
     self._patch_hud_param_next_t = 0.0
     self._patch_left_lane_line = -1
     self._patch_right_lane_line = -1
+    self._patch_active_lane_line = False
     self._patch_params = Params()"""
 
 MHUD_UPDATE_OLD = """  def _update_state(self) -> None:
@@ -1926,12 +1986,14 @@ MHUD_UPDATE_NEW = """  def _read_patch_clean_hud(self) -> bool:
       self.speed = 0.0
       self._patch_left_lane_line = -1
       self._patch_right_lane_line = -1
+      self._patch_active_lane_line = False
       return
 
     controls_state = sm['controlsState']
     car_state = sm['carState']
     self._patch_left_lane_line = int(getattr(car_state, "leftLaneLine", -1))
-    self._patch_right_lane_line = int(getattr(car_state, "rightLaneLine", -1))"""
+    self._patch_right_lane_line = int(getattr(car_state, "rightLaneLine", -1))
+    self._patch_active_lane_line = bool(getattr(controls_state, "activeLaneLine", False))"""
 
 MHUD_RENDER_KEY_OLD = "    key = (state.key if state else None, self._traffic_light_info, self._can_draw_top_icons, self._show_wheel_critical)"
 MHUD_RENDER_KEY_NEW = """    key = (
@@ -1939,6 +2001,7 @@ MHUD_RENDER_KEY_NEW = """    key = (
       self._patch_clean_mici_hud,
       self._patch_left_lane_line if self._patch_clean_mici_hud else -1,
       self._patch_right_lane_line if self._patch_clean_mici_hud else -1,
+      self._patch_active_lane_line if self._patch_clean_mici_hud else False,
       int(round(self.speed)) if self._patch_clean_mici_hud else -1,
     )  # [IONIQ5N_V42_HUD_KEY]"""
 
@@ -2145,6 +2208,27 @@ MHUD_SET_SPEED_NEW = """  def _draw_set_speed_clean(self, rect: rl.Rectangle) ->
     card_w, card_h = 186, 122
     card_x = int(rect.x + 10)
     card_y = int(rect.y + rect.height - card_h - 10)
+    # Compact Lane vs Laneless mode pill cleanly above the speed card (no overlap with top wheel or card)
+    _ll_active = bool(getattr(self, "_patch_active_lane_line", False))
+    _lat_on = ui_state.status != UIStatus.DISENGAGED
+    _lm_pill = rl.Rectangle(card_x, card_y - 26, 78, 22)
+    if _lat_on and _ll_active:
+      _lm_bg, _lm_bd, _lm_fg, _lm_txt = (
+        rl.Color(6, 22, 38, 175), rl.Color(0, 195, 255, 240), rl.Color(95, 225, 255, 250), "레인모드"
+      )
+    elif _lat_on:
+      _lm_bg, _lm_bd, _lm_fg, _lm_txt = (
+        rl.Color(6, 28, 16, 175), rl.Color(18, 245, 115, 235), rl.Color(115, 255, 150, 250), "레인리스"
+      )
+    else:
+      _lm_bg, _lm_bd, _lm_fg, _lm_txt = (
+        rl.Color(10, 14, 20, 145), rl.Color(135, 145, 158, 165), rl.Color(175, 185, 198, 200),
+        "레인모드" if _ll_active else "레인리스",
+      )
+    rl.draw_rectangle_rounded(_lm_pill, 0.35, 6, _lm_bg)
+    rl.draw_rectangle_rounded_lines_ex(_lm_pill, 0.35, 6, 1.5, _lm_bd)
+    draw_text_ui_style(_lm_txt, _lm_pill.x + _lm_pill.width * 0.5, _lm_pill.y + _lm_pill.height * 0.5, 14,
+                       _lm_fg, font=self._font_display, border_width=0.0, shadow_offset=1.0, align="center", y_offset=0.0)
     card = rl.Rectangle(card_x, card_y, card_w, card_h)
     rl.draw_rectangle_rounded(card, 0.22, 8, rl.Color(8, 12, 18, 145))
     rl.draw_rectangle_rounded_lines_ex(card, 0.22, 8, 1.0, rl.Color(255, 255, 255, 38))
@@ -2653,7 +2737,12 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             ),
             (
                 repo / "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",
-                [("mici_model:lane_colors", lambda t: replace_once(t, MMODEL_LANE_COLOR_OLD, MMODEL_LANE_COLOR_NEW, "[IONIQ5N_V42_LANE_COLOR]"))],
+                [
+                    ("mici_model:lane_path_cols", lambda t: insert_after(t, MMODEL_LANE_PATH_COLORS_ANCHOR, MMODEL_LANE_PATH_COLORS_ADD, "[IONIQ5N_V44_LANE_PATH_COLORS]")),
+                    ("mici_model:render_key", lambda t: replace_once(t, MMODEL_RENDER_KEY_OLD, MMODEL_RENDER_KEY_NEW, "[IONIQ5N_V44_MODEL_KEY]")),
+                    ("mici_model:lane_colors", lambda t: replace_once(t, MMODEL_LANE_COLOR_OLD, MMODEL_LANE_COLOR_NEW, "[IONIQ5N_V42_LANE_COLOR]")),
+                    ("mici_model:draw_path_ll", lambda t: replace_once(t, MMODEL_DRAW_PATH_OLD, MMODEL_DRAW_PATH_NEW, "[IONIQ5N_V44_LANE_PATH]")),
+                ],
             ),
             (
                 repo / "openpilot/selfdrive/ui/mici/onroad/hud_renderer.py",
