@@ -2,6 +2,15 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN ADASIS v2 ATC, NOO & Safe Auto-Overtake Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v4.5 Upgrades (Cluster & HUD Radar Surround Vehicle Enhancement — 3-Mode Safe Backup):
+  - FEATURE #8 (CCNC_0x162 / ADRV_0x1ea 6-Slot Radar Object Fill with OFF/Auto/ON Backup):
+      * Add live-tunable PatchCanClusterRadarObjects (0: OFF stock backup, 1: Auto fallback fill [default],
+        2: ON radar priority) in params_keys.h & carrot_settings.json (22nd PatchCan* param, live refresh 1s).
+      * In hyundaicanfd.py, enrich empty/missed LF/RF (up to 120 m, positive OEM lateral magnitude [1.3..4.5 m])
+        and FF_ALT (2nd vehicle ahead in center lane, up to 150 m) slots from openpilot radarState
+        (leadLeft/leadsLeft, leadRight/leadsRight, leadTwo/leadsCenter) while preserving stock vehicle types
+        in Auto mode and guaranteeing 100% stock pass-through when set to OFF (0).
+
 v4.4 Upgrades (Comma 4 mici Lane vs Laneless Visual Color Distinction):
   - FEATURE #7 (Comma 4 mici Lane vs Laneless Driving Path Color & Mode Pill):
       * In mici/onroad/model_renderer.py, distinguish active Lane Mode (controlsState.activeLaneLine=True)
@@ -97,7 +106,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.04-ioniq5n-v4.4"
+PATCH_VERSION = "2026.12.04-ioniq5n-v4.5"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -191,10 +200,11 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanNonHighwayCurve", {PERSISTENT, BOOL, "0"}},
     {"PatchCanDistOffsetM", {PERSISTENT, INT, "0"}},
     {"PatchCanClusterDashedLine", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanClusterRadarObjects", {PERSISTENT, INT, "1"}},
     {"PatchCanCleanMiciHud", {PERSISTENT, BOOL, "1"}},"""
 
 # ---------------------------------------------------------------------------
-# 4. carrot_settings.json: 5th Category "패치(실험)" (PATCH_EXP) + 21 items
+# 4. carrot_settings.json: 5th Category "패치(실험)" (PATCH_EXP) + 22 items
 # ---------------------------------------------------------------------------
 PATCH_MENU_CATEGORY = {
     "id": "PATCH_EXP",
@@ -282,6 +292,7 @@ PATCH_MENU_CATEGORY = {
                         "PatchCanNonHighwayCurve",
                         "PatchCanDistOffsetM",
                         "PatchCanClusterDashedLine",
+                        "PatchCanClusterRadarObjects",
                         "PatchCanCleanMiciHud",
                     ],
                 }
@@ -510,6 +521,22 @@ PATCH_SETTING_PARAMS = [
         "ctitle": "仪表与HUD车道线虚实区分显示",
         "cdescr": "在Ioniq 5 N原车仪表与HUD区分显示虚线(8/10)、白实线(2)与黄线/盲区橙线(4)。",
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanClusterRadarObjects",
+        "title": "클러스터·HUD 레이더 주변차량 보강",
+        "descr": "순정 클러스터·HUD(CCNC_0x162)의 빈 전방2번(FF_ALT) 및 좌/우전방(LF/RF) 슬롯을 오픈파일럿 레이더(최대 120~150m)로 보강합니다. 0: OFF(순정 그대로·비상 백업), 1: Auto(순정 미감지 빈 슬롯만 레이더로 보강·권장), 2: ON(레이더 거리·위치 우선 최대 표시). 재부팅 없이 1초 내 즉시 반영됩니다.",
+        "etitle": "Cluster & HUD Radar Surround Objects",
+        "edescr": "Enriches CCNC_0x162 FF_ALT & LF/RF cluster/HUD slots using openpilot radar tracks (0: OFF stock backup, 1: Auto fallback fill, 2: ON radar priority). Applies live within 1s.",
+        "ctitle": "仪表与HUD雷达周边车辆补强",
+        "cdescr": "用openpilot雷达轨迹补强CCNC_0x162的FF_ALT及LF/RF槽位（0: OFF原车备份，1: Auto空槽补强，2: ON雷达优先）。1秒内实时生效。",
+        "min": 0, "max": 2, "default": 1, "unit": 1, "control": "select",
+        "options": {
+            "ko": ["OFF (순정 백업)", "Auto (빈 슬롯 레이더 보강)", "ON (레이더 우선 최대 표시)"],
+            "en": ["OFF (Stock backup)", "Auto (Radar fallback)", "ON (Radar priority)"],
+            "zh": ["OFF (原车备份)", "Auto (空槽雷达补强)", "ON (雷达优先最大显示)"],
+        },
     },
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
@@ -1757,7 +1784,7 @@ HCANFD_PARAM_OLD = """  if not hasattr(create_ccnc_messages, '_lane_line_check')
   lane_line_check = create_ccnc_messages._lane_line_check
   cluster_display = create_ccnc_messages._cluster_display"""
 
-HCANFD_PARAM_NEW = """  if not hasattr(create_ccnc_messages, '_lane_line_check') or frame % 100 == 0:  # [IONIQ5N_V42_CLUSTER_PARAM]
+HCANFD_PARAM_NEW = """  if not hasattr(create_ccnc_messages, '_lane_line_check') or frame % 100 == 0:  # [IONIQ5N_V45_CLUSTER_PARAM]
     params = Params()
     create_ccnc_messages._lane_line_check = params.get_int("LaneLineCheck")
     # opt-in cluster display keys; 0 turns off only their own items (see the CcncClusterDisplay section above)
@@ -1782,11 +1809,32 @@ HCANFD_PARAM_NEW = """  if not hasattr(create_ccnc_messages, '_lane_line_check')
     else:
       _cdl_txt = _cdl_raw.decode("utf-8", errors="ignore").strip() if isinstance(_cdl_raw, (bytes, bytearray)) else str(_cdl_raw).strip()
       create_ccnc_messages._cluster_dashed_line = _cdl_txt.lower() not in ("0", "false", "off", "no")
+    _cro_raw = None
+    try:
+      _cro_raw = params.get("PatchCanClusterRadarObjects")
+    except Exception:
+      _cro_raw = None
+    if _cro_raw is None:
+      try:
+        if os.path.exists("/data/params/d/PatchCanClusterRadarObjects"):
+          with open("/data/params/d/PatchCanClusterRadarObjects", "r", encoding="utf-8") as _fh:
+            _cro_raw = _fh.read()
+      except Exception:
+        _cro_raw = None
+    if _cro_raw is None:
+      create_ccnc_messages._cluster_radar_mode = 1
+    else:
+      try:
+        _cro_txt = _cro_raw.decode("utf-8", errors="ignore").strip() if isinstance(_cro_raw, (bytes, bytearray)) else str(_cro_raw).strip()
+        create_ccnc_messages._cluster_radar_mode = max(0, min(2, int(float(_cro_txt))))
+      except Exception:
+        create_ccnc_messages._cluster_radar_mode = 1
   if not hasattr(create_ccnc_messages, '_camera_sync'):
     create_ccnc_messages._camera_sync = CameraSync()
   lane_line_check = create_ccnc_messages._lane_line_check
   cluster_display = create_ccnc_messages._cluster_display
-  cluster_dashed_line = getattr(create_ccnc_messages, '_cluster_dashed_line', True)"""
+  cluster_dashed_line = getattr(create_ccnc_messages, '_cluster_dashed_line', True)
+  cluster_radar_mode = getattr(create_ccnc_messages, '_cluster_radar_mode', 1)"""
 
 HCANFD_LANES_OLD = """          lane_color = 6 if md is not None and md.meta.laneChangeAvailableLeft else 2
           if lane_line_check >= 1:
@@ -1858,6 +1906,126 @@ HCANFD_LANES_NEW = """          _cluster_lane_car = car if (car != CAR.HYUNDAI_I
             values["LANELINE_RIGHT"] = _dashed_lane_line(lane_color, CS.out.rightLaneLine, _cluster_lane_car) if right_seen or lane_color == 4 else LANE_LINE_UNSEEN
           else:
             values["LANELINE_RIGHT"] = lane_color if hud_control.rightLaneVisible else 0"""
+
+HCANFD_RADAR_HELPER_ANCHOR = """  values["FF_DISTANCE"] = clip_float(lead.dRel, 0.1, 204.5)
+  # Match the OEM object using current geometry, independently of display lag.
+  values["FF_LATERAL"] = clip_float(lateral if hud_lateral is None else hud_lateral, -6.4, 6.3)"""
+
+HCANFD_RADAR_HELPER_ADD = """
+
+def _iter_radar_slot_candidates(radar_state, single_name, list_name):  # [IONIQ5N_V45_CLUSTER_RADAR_HELPER]
+  if radar_state is None:
+    return
+  single = getattr(radar_state, single_name, None)
+  if single is not None:
+    yield single
+  items = getattr(radar_state, list_name, None)
+  if items is not None:
+    for item in items:
+      if item is not None:
+        yield item
+
+
+def _apply_ccnc_radar_objects(values, radar_state, model_v2, mode, *, ccnc=True):
+  \"\"\"Enrich CCNC_0x162 / ADRV_0x1ea LF/RF and FF_ALT slots from radarState.
+  mode=0: OFF (100% stock pass-through backup)
+  mode=1: Auto (fill only empty/missed OEM slots with radar tracks)
+  mode=2: ON (prefer radar geometry when present; keep OEM class on close match)
+  \"\"\"
+  if mode <= 0 or radar_state is None:
+    return
+
+  def _pick_side(single_name, list_name, side_sign):
+    best = None
+    for cand in _iter_radar_slot_candidates(radar_state, single_name, list_name):
+      if not getattr(cand, "status", True):
+        continue
+      d = float(getattr(cand, "dRel", 0.0))
+      y = float(getattr(cand, "yRel", 0.0))
+      if not (math.isfinite(d) and math.isfinite(y) and 1.0 <= d <= 120.0):
+        continue
+      lat = float(_display_lead_lateral(cand, model_v2))
+      if not math.isfinite(lat):
+        continue
+      # side_sign: -1 for left (lat < 0), +1 for right (lat > 0)
+      if lat * side_sign < 1.1 or abs(lat) > 5.2:
+        continue
+      if best is None or d < best[0]:
+        best = (d, abs(lat))
+    return best
+
+  for side, single_name, list_name, side_sign in (
+    ("LF", "leadLeft", "leadsLeft", -1.0),
+    ("RF", "leadRight", "leadsRight", 1.0),
+  ):
+    det_k = f"{side}_DETECT"
+    dist_k = f"{side}_DETECT_DISTANCE"
+    lat_k = f"{side}_DETECT_LATERAL"
+    if det_k not in values or dist_k not in values or lat_k not in values:
+      continue
+    stock_det = int(values[det_k])
+    stock_dist = float(values[dist_k])
+    stock_present = (stock_det != 0) or (0.1 <= stock_dist < 204.0)
+    if mode == 1 and stock_present:
+      continue
+    picked = _pick_side(single_name, list_name, side_sign)
+    if picked is None:
+      continue
+    cand_d, cand_abs_lat = picked
+    if mode == 2 and stock_present and abs(stock_dist - cand_d) <= 4.0 and stock_det >= (3 if ccnc else 1):
+      values[det_k] = stock_det
+    else:
+      values[det_k] = 3 if ccnc else 1
+    values[dist_k] = clip_float(cand_d, 0.1, 204.5)
+    # Verified on real Ioniq 5 N 0x162 logs: both LF & RF lateral are positive magnitudes (~1.3..4.5 m).
+    values[lat_k] = clip_float(cand_abs_lat, 1.3, 4.5)
+
+  if not ccnc or "FF_DETECT_ALT" not in values or "FF_DISTANCE_ALT" not in values or "FF_LATERAL_ALT" not in values:
+    return
+  ff_det = int(values.get("FF_DETECT", 0))
+  ff_dist = float(values.get("FF_DISTANCE", 0.0)) if ff_det != 0 else 0.0
+  alt_det = int(values["FF_DETECT_ALT"])
+  alt_dist = float(values["FF_DISTANCE_ALT"])
+  stock_alt_present = (alt_det != 0) and (0.1 <= alt_dist < 204.0)
+  if mode == 1 and stock_alt_present:
+    return
+  best_alt = None
+  min_alt_d = max(ff_dist + 6.0, 4.0)
+  for cand in _iter_radar_slot_candidates(radar_state, "leadTwo", "leadsCenter"):
+    if not getattr(cand, "status", True):
+      continue
+    d = float(getattr(cand, "dRel", 0.0))
+    y = float(getattr(cand, "yRel", 0.0))
+    if not (math.isfinite(d) and math.isfinite(y) and min_alt_d <= d <= 150.0):
+      continue
+    lat = float(_display_lead_lateral(cand, model_v2))
+    if not (math.isfinite(lat) and abs(lat) <= 2.0):
+      continue
+    if best_alt is None or d < best_alt[0]:
+      best_alt = (d, lat)
+  if best_alt is None:
+    return
+  cand_d, cand_lat = best_alt
+  if mode == 2 and stock_alt_present and abs(alt_dist - cand_d) <= 4.0 and alt_det >= 3:
+    values["FF_DETECT_ALT"] = alt_det
+  else:
+    values["FF_DETECT_ALT"] = 3
+  values["FF_DISTANCE_ALT"] = clip_float(cand_d, 0.1, 204.5)
+  values["FF_LATERAL_ALT"] = clip_float(cand_lat, -6.4, 6.3)"""
+
+HCANFD_1EA_RADAR_OLD = """        _apply_cluster_lane_lines(values, CS, lat_active, desire)
+        _normalize_cluster_corner_objects(values)"""
+
+HCANFD_1EA_RADAR_NEW = """        _apply_cluster_lane_lines(values, CS, lat_active, desire)
+        _normalize_cluster_corner_objects(values)
+        _apply_ccnc_radar_objects(values, getattr(CS, "radarState", None), getattr(CS, "modelV2", None), cluster_radar_mode, ccnc=False)  # [IONIQ5N_V45_1EA_RADAR]"""
+
+HCANFD_162_RADAR_OLD = """        _convert_ccnc_front_box_to_car(values)
+        _apply_ccnc_lead(values, getattr(CS, "radarState", None), CC.enabled, getattr(CS, "modelV2", None), hud_lateral)"""
+
+HCANFD_162_RADAR_NEW = """        _convert_ccnc_front_box_to_car(values)
+        _apply_ccnc_lead(values, getattr(CS, "radarState", None), CC.enabled, getattr(CS, "modelV2", None), hud_lateral)
+        _apply_ccnc_radar_objects(values, getattr(CS, "radarState", None), getattr(CS, "modelV2", None), cluster_radar_mode, ccnc=True)  # [IONIQ5N_V45_162_RADAR]"""
 
 # ---------------------------------------------------------------------------
 # 16. mici/onroad/model_renderer.py (v4.2 bus lane 3x + v4.4 Lane vs Laneless path color)
@@ -2637,11 +2805,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             ),
             (
                 repo / "openpilot/common/params_keys.h",
-                [("params_keys:PatchCan*(21)", lambda t: insert_after(t, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanCleanMiciHud"'))],
+                [("params_keys:PatchCan*(22)", lambda t: insert_after(t, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanClusterRadarObjects"'))],
             ),
             (
                 repo / "openpilot/selfdrive/carrot_settings.json",
-                [("settings_json:PATCH_EXP(21)", patch_carrot_settings_json)],
+                [("settings_json:PATCH_EXP(22)", patch_carrot_settings_json)],
             ),
             (
                 repo / "opendbc_repo/opendbc/car/hyundai/carstate.py",
@@ -2669,8 +2837,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 [
                     ("hyundaicanfd:import_os", lambda t: insert_after(t, HCANFD_OS_ANCHOR, HCANFD_OS_ADD, "[IONIQ5N_V42_HCANFD_OS]")),
                     ("hyundaicanfd:cluster_cars", lambda t: replace_once(t, HCANFD_CARS_OLD, HCANFD_CARS_NEW, "[IONIQ5N_V42_CLUSTER_CARS]")),
-                    ("hyundaicanfd:cluster_param", lambda t: replace_once(t, HCANFD_PARAM_OLD, HCANFD_PARAM_NEW, "[IONIQ5N_V42_CLUSTER_PARAM]")),
+                    ("hyundaicanfd:radar_helper", lambda t: insert_after(t, HCANFD_RADAR_HELPER_ANCHOR, HCANFD_RADAR_HELPER_ADD, "[IONIQ5N_V45_CLUSTER_RADAR_HELPER]")),
+                    ("hyundaicanfd:cluster_param", lambda t: replace_once(t, HCANFD_PARAM_OLD, HCANFD_PARAM_NEW, "[IONIQ5N_V45_CLUSTER_PARAM]")),
                     ("hyundaicanfd:cluster_lanes", lambda t: replace_once(t, HCANFD_LANES_OLD, HCANFD_LANES_NEW, "[IONIQ5N_V42_CLUSTER_LANES]")),
+                    ("hyundaicanfd:1ea_radar", lambda t: replace_once(t, HCANFD_1EA_RADAR_OLD, HCANFD_1EA_RADAR_NEW, "[IONIQ5N_V45_1EA_RADAR]")),
+                    ("hyundaicanfd:162_radar", lambda t: replace_once(t, HCANFD_162_RADAR_OLD, HCANFD_162_RADAR_NEW, "[IONIQ5N_V45_162_RADAR]")),
                 ],
             ),
             (
