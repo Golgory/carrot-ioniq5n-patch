@@ -1,7 +1,13 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-04 (`0000047c` 실주행 유령감속·차선코드 분석 + 클러스터/HUD 차선 + Comma 4 UI 정돈 `v4.2` 작성)
-- **작업 중 버전**: `PATCH_VERSION = "2026.12.04-ioniq5n-v4.2"` (`v4.1` 실차 배포 커밋 `bea578e` 기반)
+- **최종 갱신일**: 2026-12-04 (`0000047d~00000481` 오후 138.10 km / 198세그먼트 실주행 검증 기반 `v4.3` 작성)
+- **작업 중 버전**: `PATCH_VERSION = "2026.12.04-ioniq5n-v4.3"` (`v4.2` 실차 배포 커밋 `6b60162` 기반)
+- **핵심 변경 (`v4.2 → v4.3`)**:
+  - **고속도로 2,000 m 자동 깜박이 복구 (`signal_road_policy.py`)**: `carrot_navi` 데몬 빈 하트비트(`alive=True, connected=False`)에서 `carState.vehicleNaviLinkClass == 1` 폴백이 우회되던 버그 수정 → `1,996 m ~ 501 m` 구간 자동 깜박이 정상 작동
+  - **TBT 확인 타이머 깜박임 리셋 제거 (`tools/jetlink/blink_tbt.py`)**: `side_geometry_ok()`의 먼 바깥 경계선 확률(`laneLineProbs[0]/[3]`)을 `> 0.25` 또는 `roadEdges >= 3.2 m`로 완화(경계선 `> 0.50` · `roadEdges >= 2.5 m` · 점선 `(10, 15, 30, 35)` · BSD/후방/전방 레이더는 엄격 유지)
+  - **끝차로/실선 유령 화살표 억제 & 예고 1.0초 정합 (`desire_helper.py`)**: 순수 ATC에서 `_is_last_lane(side)` 또는 비점선일 때 `preLaneChange` 화살표 억제(수동 깜박이·교차로 회전·진행 중 차선변경 무영향, 점선 감속차로 등장 시 자동 재무장) + 사전 깜박이 예고 `1.2s → 1.0s`
+  - **고속도로 분기 기본 상한속도**: `PatchCanNooForkMaxSpeed` 기본값 `70 → 80 km/h`
+  - **실차 안전 검증 튜닝 (`192.168.45.39`)**: `LateralTorqueCustom=0` (`override.toml`·실차 학습 `[3.17, 0.097]` 사용), `CustomSteerDeltaUp=4` (`safety_hyundai_canfd.h` `max_rt_delta=112` 이내 `25×4=100`), `AutoCurveSpeedFactor=75` (`2.53 m/s²`), `AutoCurveSpeedLowerLimit=45`, `VehicleNaviCurveSpeedFactor=115`, `PatchCanNooForkMaxSpeed=80`
 - **핵심 변경 (`v4.1 → v4.2`)**:
   - **직선 유령 브레이킹 제거**: `0x4BA ptype=16 (v0=3, v1=11)` → `xTurnInfo=7` 목적지 정지 오발동 완전 제거(`PatchCanDestStopEnable=0`), `PatchCanNonHighwayCurve` 기본 OFF(`0`) 및 `LinkClass=5` `<= 55 km/h` 급커브 전용 필터 추가
   - **아이오닉 5 N 실제 점선 코드 수정**: `CAM_0x362` 실측값(`10` 백색 점선/`30` 청색 점선, `15/35` 0건)을 반영해 `desire_helper.py`·`blink_tbt.py` 점선 게이트를 `(10, 15, 30, 35)`로 교정
