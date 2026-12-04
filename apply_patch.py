@@ -2,6 +2,27 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN ADASIS v2 ATC, NOO & Safe Auto-Overtake Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v4.3 Upgrades (from Dec 4 PM 138.10 km / 198-segment real-world road-test analysis):
+  - FIX #1 (Highway 2,000 m Auto-Blinker Heartbeat Trap — signal_road_policy.py):
+      * On Comma 4 without an external phone nav app, carrot_navi daemon still publishes empty heartbeats
+        (alive=True, valid=True, connected=False, sessionId='', roadCategoryValid=False), which bypassed the
+        v4.2 LinkClass==1 fallback and clamped highway TBT auto-blinker to 500 m (stuck in preLaneChange for
+        40-60s). Now fall back to carState.vehicleNaviLinkClass == 1 whenever carrotNavi is disconnected or
+        omits a fresh valid roadCategory.
+  - FIX #2 (Outer Lane-Line Flicker Resetting TBT Confirm Timer — tools/jetlink/blink_tbt.py):
+      * Relax far-outer adjacent lane prob (laneLineProbs[0]/[3]) from hard > 0.50 to > 0.25 (or >= 3.2 m
+        roadEdge clearance at indices 0,4,8) while keeping crossing-line prob > 0.50, roadEdge >= 2.5 m,
+        laneChangeAvailable, 2.5 < laneWidth < 5.0, BSD/rear-15m, and dashed codes (10, 15, 30, 35) strict.
+        Eliminates 0.2s CONFIRM_SEC resets observed on 0000047f--35.
+  - FIX #3 (Suppress Phantom Pre-Lane-Change Arrow When Already in Last/Solid Lane — desire_helper.py):
+      * Suppress pure-ATC preLaneChange arrow & "check lane" alert while already in the target outermost/
+        innermost lane (_is_last_lane) or bounded by a solid/yellow line (not in (10, 15, 30, 35)) in
+        off/preLaneChange states; immediately re-arms when a dashed exit lane opens, without affecting manual
+        driver blinkers, turns, or active in-progress lane changes.
+      * Tune physical blinker pre-signal lead from 1.2s -> 1.0s (still >= 1.0s / 3 visible flashes).
+  - FIX #4 (Highway Fork Entry Speed Default):
+      * Raise PatchCanNooForkMaxSpeed default from 70 -> 80 km/h for smoother highway traffic flow.
+
 v4.2 Upgrades (from Dec 4 real-world road-test 0000047c analysis + Cluster/HUD & C4 UI):
   - FIX #1 (Eliminate Phantom Braking on Straight Roads):
       * Remove 0x4BA ptype=16 (v0=3,v1=11) -> xTurnInfo=7 destination stop trigger (proven to be an ADASIS
@@ -66,7 +87,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.04-ioniq5n-v4.2"
+PATCH_VERSION = "2026.12.04-ioniq5n-v4.3"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -149,7 +170,7 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanHighwayNooEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanHwExitLcDist", {PERSISTENT, INT, "2000"}},
     {"PatchCanRamp4dcEnable", {PERSISTENT, BOOL, "1"}},
-    {"PatchCanNooForkMaxSpeed", {PERSISTENT, INT, "70"}},
+    {"PatchCanNooForkMaxSpeed", {PERSISTENT, INT, "80"}},
     {"PatchCanNooArmDist", {PERSISTENT, INT, "600"}},
     {"PatchCanAutoOvertakeEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanAutoOvertakeReturn", {PERSISTENT, BOOL, "1"}},
@@ -286,7 +307,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanLeftAtcAutoLc",
         "title": "좌회전·좌측 분기 자동 차선변경 및 깜박이",
-        "descr": "켜면 좌회전(xTurnInfo=1) 및 좌측 분기(xTurnInfo=3)에서도 우측과 동일한 5중 안전게이트(백색 점선 + 좌측 BSD + 0x162/0x1EA 좌후방 15m + 속도연동 좌전방 레이더 + 1.2초 깜박이 예고) 통과 시 자동 차선변경을 수행합니다.",
+        "descr": "켜면 좌회전(xTurnInfo=1) 및 좌측 분기(xTurnInfo=3)에서도 우측과 동일한 5중 안전게이트(백색 점선 + 좌측 BSD + 0x162/0x1EA 좌후방 15m + 속도연동 좌전방 레이더 + 1.0초 깜박이 예고) 통과 시 자동 차선변경을 수행합니다.",
         "etitle": "Left Turn / Fork Auto Lane Change & Blinker",
         "edescr": "Enables symmetric 5-layer safety-gated auto lane change and SPAS blinker for left turns and left forks.",
         "ctitle": "左转/左侧分流自动变道与转向灯",
@@ -362,13 +383,13 @@ PATCH_SETTING_PARAMS = [
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanNooForkMaxSpeed",
-        "title": "고속도로 분기 진입 목표 상한속도(70km/h)",
+        "title": "고속도로 분기 진입 목표 상한속도(80km/h)",
         "descr": "고속도로 IC/JC 분기 600m 이내 진입 시 ATC 목표속도에 적용하는 상한 속도입니다. HUD 제한속도(nRoadLimitSpeed)는 훼손하지 않습니다.",
         "etitle": "Highway Fork Entry Max Speed (km/h)",
         "edescr": "Upper ATC target speed cap within 600 m of a highway IC/JC fork without altering HUD speed limit.",
         "ctitle": "高速分流目标上限速度(km/h)",
         "cdescr": "高速IC/JC分流600m内的ATC目标速度上限，不修改HUD限速。",
-        "min": 40, "max": 100, "default": 70, "unit": 5, "display_unit": "speedKph",
+        "min": 40, "max": 100, "default": 80, "unit": 5, "display_unit": "speedKph",
     },
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
@@ -889,7 +910,7 @@ CARROT_SERV_BRIDGE = """    ### [IONIQ5N_CAN_ATC_NOO_PATCH] 순정 CAN(ADASIS v2
         except Exception:
           return default
       self._patch_can_atc_en = bool(_read_patch_i("PatchCanAtcEnable", 1))
-      self._patch_noo_fork_cap = float(max(40, min(100, _read_patch_i("PatchCanNooForkMaxSpeed", 70))))
+      self._patch_noo_fork_cap = float(max(40, min(100, _read_patch_i("PatchCanNooForkMaxSpeed", 80))))
       self._patch_noo_arm_dist = float(max(300, min(1000, _read_patch_i("PatchCanNooArmDist", 600))))
       self._patch_hw_exit_lc_dist = float(max(500, min(2000, _read_patch_i("PatchCanHwExitLcDist", 2000))))
     else:
@@ -921,19 +942,64 @@ CARROT_SERV_BRIDGE = """    ### [IONIQ5N_CAN_ATC_NOO_PATCH] 순정 CAN(ADASIS v2
 
 CARROT_SERV_FORK_CAP_ANCHOR = "    atc_desired, self.atcType, self.atcSpeed, self.atcDist = self.update_auto_turn(v_ego*3.6, sm, self.xTurnInfo, self.xDistToTurn, True)"
 CARROT_SERV_FORK_CAP_ADD = """    if _patch_can_fork_cap_dist > 0.0:  # [IONIQ5N_FORK_CAP]
-      _fcap = getattr(self, "_patch_noo_fork_cap", 70.0)
+      _fcap = getattr(self, "_patch_noo_fork_cap", 80.0)
       _fcap_spd = self.calculate_current_speed(_patch_can_fork_cap_dist - self.atcDist, _fcap, 2.0, self.autoNaviSpeedDecelRate)
       atc_desired = min(atc_desired, _fcap_spd)"""
 
 # ---------------------------------------------------------------------------
-# 7. signal_road_policy.py (v4: Stock CAN highway LinkClass==1 fallback for 2km window)
+# 7. signal_road_policy.py (v4.3: Stock CAN LinkClass==1 fallback even when carrotNavi publishes empty heartbeats)
 # ---------------------------------------------------------------------------
-SIGNAL_ROAD_OLD = """    if not (sm.seen['carrotNavi'] and sm.valid['carrotNavi'] and sm.alive['carrotNavi']):
-      return False"""
-SIGNAL_ROAD_NEW = """    if not (sm.seen['carrotNavi'] and sm.valid['carrotNavi'] and sm.alive['carrotNavi']):  # [IONIQ5N_V4_HW_CAN]
-      if 'carState' in sm.services and sm.alive['carState'] and sm.valid['carState']:
-        return int(getattr(sm['carState'], 'vehicleNaviLinkClass', 0)) == 1
-      return False"""
+SIGNAL_ROAD_FULL = '''"""Suspend signal-specific control on fresh vNavi motorway OR stock CAN LinkClass==1 fallback."""
+# [IONIQ5N_V43_HW_CAN]
+import time
+
+NAVI_TIMEOUT = 2.0
+ROAD_TIMEOUT = 10.0  # v2 JSON stream's advertised stale_timeout_ms
+
+
+def _can_highway_fallback(sm):
+  try:
+    services = getattr(sm, 'services', None)
+    if services is not None and 'carState' not in services:
+      return False
+    if not (sm.alive['carState'] and sm.valid['carState']):
+      return False
+    return int(getattr(sm['carState'], 'vehicleNaviLinkClass', 0)) == 1
+  except (AttributeError, KeyError, TypeError, ValueError):
+    return False
+
+
+def signal_detection_suspended(sm, now=None):
+  now = time.monotonic() if now is None else now
+  try:
+    services = getattr(sm, 'services', None)
+    seen_map = getattr(sm, 'seen', None)
+    has_navi = (
+      (services is None or 'carrotNavi' in services) and
+      (seen_map is None or bool(seen_map['carrotNavi'])) and
+      bool(sm.valid['carrotNavi']) and bool(sm.alive['carrotNavi']) and
+      0 <= now - sm.recv_time['carrotNavi'] <= NAVI_TIMEOUT
+    )
+  except (AttributeError, KeyError, TypeError):
+    has_navi = False
+
+  if has_navi:
+    try:
+      navi = sm['carrotNavi']
+      lane = navi.laneCurrent
+      if navi.schemaVersion == 1 and navi.connected and navi.sessionId:
+        if navi.navigationStatus.meta.present and navi.navigationStatus.offRoute:
+          return False
+        if (lane.meta.present and lane.roadCategoryValid and
+            lane.meta.receivedMonoTimeNanos > 0 and
+            0 <= now - lane.meta.receivedMonoTimeNanos / 1e9 <= ROAD_TIMEOUT):
+          return lane.roadCategory in (0, 1)
+    except (AttributeError, KeyError, TypeError):
+      pass
+
+  # Fallback when carrotNavi is disconnected/empty heartbeat (pure-CAN stock navi):
+  return _can_highway_fallback(sm)
+'''
 
 # ---------------------------------------------------------------------------
 # 8. tbt_signal.py (v4: Support BOTH left (1) and right (2) native TBT/overtake lamp lease)
@@ -1128,8 +1194,8 @@ DH_TBT_ADMIT_NEW = """    _now_sig = time.monotonic()  # [IONIQ5N_V4_PRE_SIGNAL]
         st == BLINKER_NONE and self._manual_signal_direction == BLINKER_NONE and carstate.vEgo >= LANE_CHANGE_SPEED_MIN and
         not carstate.steeringPressed and not getattr(carstate, 'blinkerLever', 0) and
         getattr(carstate, 'turnSignalDriverValid', False) and getattr(carstate, 'turnSignalDriverDirection', 0) == 0):
-      # Require visible physical blinker pre-signal (>= 1.2s) before admitting auto lane change steering!
-      if self.tbt_lamp_lit_dir == self.tbt_lane_signal_dir and self.tbt_lamp_lit_since > 0.0 and (_now_sig - self.tbt_lamp_lit_since) >= 1.2:
+      # Require visible physical blinker pre-signal (>= 1.0s) before admitting auto lane change steering!
+      if self.tbt_lamp_lit_dir == self.tbt_lane_signal_dir and self.tbt_lamp_lit_since > 0.0 and (_now_sig - self.tbt_lamp_lit_since) >= 1.0:
         st = self.tbt_lane_signal_dir"""
 
 DH_MANUAL_LEFT_OLD = """    atc_lane_change_manual_only = (
@@ -1158,16 +1224,23 @@ DH_DASHED_CLEAR_OLD = """    atc_dashed_clear = (
       not getattr(carstate, 'rightBlindspot', True) and getattr(carstate, 'tbtRearInputsAvailable', False) and
       not getattr(carstate, 'tbtRightRearBlocked', True) and right_front_clear(radarState)
     )"""
-DH_DASHED_CLEAR_NEW = """    _is_left_atc = self.atc_type in ('fork left', 'atc left')  # [IONIQ5N_V4_SAFE_GATE]
+DH_DASHED_CLEAR_NEW = """    _is_left_atc = self.atc_type in ('fork left', 'atc left')  # [IONIQ5N_V43_SAFE_GATE]
     _side_name = 'left' if _is_left_atc else 'right'
     _rear_blk = getattr(carstate, 'tbtLeftRearBlocked', True) if _is_left_atc else getattr(carstate, 'tbtRightRearBlocked', True)
     _bsd_now = getattr(carstate, 'leftBlindspot', True) if _is_left_atc else getattr(carstate, 'rightBlindspot', True)
     _exp_lamp = BLINKER_LEFT if _is_left_atc else BLINKER_RIGHT
-    _lamp_pre_ok = (self.tbt_lamp_lit_dir == _exp_lamp and self.tbt_lamp_lit_since > 0.0 and (atc_now - self.tbt_lamp_lit_since) >= 1.2)
+    _lamp_pre_ok = (self.tbt_lamp_lit_dir == _exp_lamp and self.tbt_lamp_lit_since > 0.0 and (atc_now - self.tbt_lamp_lit_since) >= 1.0)
     _lamp_ok = (not self.patchCanKickEnabled) or _lamp_pre_ok
     _atc_dir_allowed = (self.atc_type in ('fork right', 'atc right')) or (self.patchCanLeftAtcAutoLc and _is_left_atc)
+    _atc_no_enterable_lane = (
+      atc_lane_change_only and side is not None and
+      self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange) and
+      (self._is_last_lane(side) or side.lane_line_info_raw not in (10, 15, 30, 35))
+    )
+    if _atc_no_enterable_lane:
+      desire_enabled = False
     atc_dashed_clear = (
-      atc_lane_change_only and _atc_dir_allowed and side is not None and _lamp_ok and
+      atc_lane_change_only and not _atc_no_enterable_lane and _atc_dir_allowed and side is not None and _lamp_ok and
       self.lane_change_state == LaneChangeState.preLaneChange and self.laneChangeNeedTorque == 0 and
       (not self.next_lane_change or self.atc_repeat_crossed) and
       atc_valid and lateral_active and carstate.canValid and not trailer_maneuver_blocked and
@@ -1200,7 +1273,7 @@ DH_SEAL_BYPASS_NEW = """              # [IONIQ5N_V4_NO_BYPASS] Never allow pure 
 # 13. tools/jetlink/blink_tbt.py (v4: Symmetric L+R TBT Blinker + Safe Highway Auto-Overtake!)
 # ---------------------------------------------------------------------------
 BLINK_TBT_FULL = '''"""TBT (Left & Right) + Safe Highway Auto-Overtake physical SPAS indicator controller."""
-# [IONIQ5N_V42_BLINK_TBT]
+# [IONIQ5N_V43_BLINK_TBT]
 import math
 from openpilot.common.atc_params import RIGHT_LANE_CHANGE_MAX_M
 from openpilot.selfdrive.controls.lib.desire_lib.constants import LANE_CHANGE_SPEED_MIN
@@ -1250,10 +1323,11 @@ def side_geometry_ok(cs, model, side):
         return False
       if not (meta.laneChangeAvailableLeft and 2.5 < meta.laneWidthLeft < 5.0):
         return False
-      if not (model.laneLineProbs[1] > .5 and model.laneLineProbs[0] > .5):
-        return False
       if not all(math.isfinite(model.roadEdges[0].y[i]) and
                  model.laneLines[1].y[i] - model.roadEdges[0].y[i] >= 2.5 for i in (0, 4, 8)):
+        return False
+      _wide_left_edge = all(model.laneLines[1].y[i] - model.roadEdges[0].y[i] >= 3.2 for i in (0, 4, 8))
+      if not (model.laneLineProbs[1] > .5 and (model.laneLineProbs[0] > .25 or _wide_left_edge)):
         return False
       # Strictly dashed white (10, 15) or blue (30, 35) — NEVER yellow center line (2x) or solid!
       return cs.leftLaneLine in (10, 15, 30, 35)
@@ -1264,10 +1338,11 @@ def side_geometry_ok(cs, model, side):
         return False
       if not (meta.laneChangeAvailableRight and 2.5 < meta.laneWidthRight < 5.0):
         return False
-      if not (model.laneLineProbs[2] > .5 and model.laneLineProbs[3] > .5):
-        return False
       if not all(math.isfinite(model.roadEdges[1].y[i]) and
                  model.roadEdges[1].y[i] - model.laneLines[2].y[i] >= 2.5 for i in (0, 4, 8)):
+        return False
+      _wide_right_edge = all(model.roadEdges[1].y[i] - model.laneLines[2].y[i] >= 3.2 for i in (0, 4, 8))
+      if not (model.laneLineProbs[2] > .5 and (model.laneLineProbs[3] > .25 or _wide_right_edge)):
         return False
       return cs.rightLaneLine in (10, 15, 30, 35)
   except (AttributeError, IndexError, TypeError, ValueError):
@@ -2525,7 +2600,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             ),
             (
                 repo / "openpilot/selfdrive/carrot/signal_road_policy.py",
-                [("signal_road:hw_can_fb", lambda t: replace_once(t, SIGNAL_ROAD_OLD, SIGNAL_ROAD_NEW, "[IONIQ5N_V4_HW_CAN]"))],
+                [("signal_road:hw_can_fb", lambda t: replace_whole(t, SIGNAL_ROAD_FULL, "[IONIQ5N_V43_HW_CAN]"))],
             ),
             (
                 repo / "openpilot/common/tbt_signal.py",
@@ -2557,15 +2632,15 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("desire:init", lambda t: replace_once(t, DH_INIT_OLD, DH_INIT_NEW, "[IONIQ5N_V4_DH_INIT]")),
                     ("desire:params_tbt", lambda t: replace_once(t, DH_PARAMS_TBT_OLD, DH_PARAMS_TBT_NEW, "[IONIQ5N_V4_DH_TBT]")),
                     ("desire:params_100", lambda t: insert_after(t, DH_PARAMS_100_ANCHOR, DH_PARAMS_100_ADD, "[IONIQ5N_V4_DH_PARAMS]")),
-                    ("desire:pre_signal_1.2s", lambda t: replace_once(t, DH_TBT_ADMIT_OLD, DH_TBT_ADMIT_NEW, "[IONIQ5N_V4_PRE_SIGNAL]")),
+                    ("desire:pre_signal_1.0s", lambda t: replace_once(t, DH_TBT_ADMIT_OLD, DH_TBT_ADMIT_NEW, "[IONIQ5N_V4_PRE_SIGNAL]")),
                     ("desire:left_auto_lc", lambda t: replace_once(t, DH_MANUAL_LEFT_OLD, DH_MANUAL_LEFT_NEW, "[IONIQ5N_V4_LEFT_AUTO]")),
-                    ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V4_SAFE_GATE]")),
+                    ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V43_SAFE_GATE]")),
                     ("desire:seal_bypass", lambda t: replace_once(t, DH_SEAL_BYPASS_OLD, DH_SEAL_BYPASS_NEW, "[IONIQ5N_V4_NO_BYPASS]")),
                 ],
             ),
             (
                 repo / "tools/jetlink/blink_tbt.py",
-                [("blink_tbt:lr+overtake", lambda t: replace_whole(t, BLINK_TBT_FULL, "[IONIQ5N_V42_BLINK_TBT]"))],
+                [("blink_tbt:lr+overtake", lambda t: replace_whole(t, BLINK_TBT_FULL, "[IONIQ5N_V43_BLINK_TBT]"))],
             ),
             (
                 repo / "tools/jetlink/blink_source.py",
