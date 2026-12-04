@@ -11,7 +11,10 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v4.3`)
+## 포함 패치 내역 (`v4.4`)
+- **콤마 4(`mici`) 레인모드 / 레인리스 모드 색상 구분 (`mici/onroad/model_renderer.py`, `mici/onroad/hud_renderer.py`)**:
+  - 주행 중 `controlsState.activeLaneLine`에 따라 중앙 주행 경로 색상을 **레인모드 = 선명한 시안-블루(타력/비활성 스로틀 시 연한 아이스블루)** vs **레인리스 모드 = 기존 초록색(비활성 스로틀 시 흰회색)**으로 즉시 구분 표시 (`OverlayLayer` 캐시 키에 `activeLaneLine` 반영으로 지연 없는 즉각 전환, 실험모드 가속 그라데이션 보존)
+  - Clean HUD 좌하단 속도 카드 상단 여백(`x: 10..88, y: 82..104`)에 **`레인모드`(파랑) / `레인리스`(초록)** 초소형 모드 배지 추가 (비중첩 배치, 미개입 시 차분한 회색)
 - **고속도로 2,000 m 자동 깜박이 및 TBT 안정화 (`signal_road_policy.py`, `blink_tbt.py`, `desire_helper.py`)**:
   - `carrot_navi` 데몬이 빈 하트비트(`connected=False`)를 발행할 때도 `carState.vehicleNaviLinkClass == 1` 폴백을 정상 사용해 고속도로 2,000 m 구간 자동 깜박이가 500 m로 잘리던 버그 수정
   - `blink_tbt.py` 바깥쪽 차선 확률(`laneLineProbs[0]`/`[3]`) 기준을 `> 0.25` (또는 `roadEdge >= 3.2 m`)로 보정해 0.2초 단위 확인 타이머 리셋 제거(인접 경계선 `> 0.50`, 점선 `(10, 15, 30, 35)`, BSD/후방 15 m/전방 레이더는 엄격 유지)
