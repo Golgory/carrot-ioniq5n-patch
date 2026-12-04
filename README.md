@@ -11,7 +11,9 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v4.5`)
+## 포함 패치 내역 (`v4.5.1`)
+- **`v4.5.1` 긴급 수정 (`mici/onroad/model_renderer.py`)**:
+  - 실차 온로드 진입 직후 `cereal.messaging.SubMaster`에 `"controlsState" in sm` 멤버십 검사를 호출할 때 `__contains__` 미구현으로 `KeyError: 0`이 발생해 UI가 반복 크래시하던 결함을 `getattr(sm, "valid", {}).get("controlsState", False)`로 수정
 - **클러스터·HUD 레이더 주변차량 6슬롯 보강 (`hyundaicanfd.py`, `PatchCanClusterRadarObjects`)**:
   - `CCNC_0x162` / `ADRV_0x1ea`의 빈 전방 2번(`FF_ALT`, 최대 150m) 및 좌/우전방(`LF`/`RF`, 최대 120m, 실차 양수 횡거리 `[1.3..4.5m]` 인코딩 준수) 슬롯을 오픈파일럿 레이더(`leadLeft/leadsLeft`, `leadRight/leadsRight`, `leadTwo/leadsCenter`)로 보강
   - 비상 백업용 **3단 선택 모드 (`0: OFF 순정 백업 / 1: Auto 빈 슬롯 보강[기본] / 2: ON 레이더 우선`)** 지원 — 당근웹 `패치(실험)` 탭에서 재부팅 없이 1초 내 즉시 전환 가능
