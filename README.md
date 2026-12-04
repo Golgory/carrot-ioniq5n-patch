@@ -11,7 +11,12 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v4.8`)
+## 포함 패치 내역 (`v4.9`)
+- **`v4.9` 카본(`high`) 감사 안전·턴 보강 (`desire_helper.py`, `carstate.py`, `carrot_serv.py`, `blink_tbt.py`)**:
+  - **턴 차로 위치 가드 역전·실선 포켓 우회 차단 (`N1`)**: `_atc_wrong_lane_turn`에서 BSD/측면차량 점유 시 `False`로 뒤집히던 `side.lane_change_available` 및 점선 전용 조건을 **기하학적 인접 동방향 차로 존재 여부(`side.lane_line_info_raw // 10 in (1, 3)` + `lane_available or edge_available` + `lane_width >= 2.6`)**로 교체해 차량이 있는 옆 회전 차로나 교차로 직전 30 m 백색 실선 포켓을 가로지르는 고속 오회전을 완전 차단(황색 중앙선 `2x` 제외, 수동 깜박이 유지)
+  - **90° 턴 중간 보행자 양보 이탈 방지 (`N2`)**: `_peak_unwind`에 최소 누적 요각 바닥값(`≥ 45°` = `0.7854 rad`) 및 `math.isfinite(_steer_abs)` 가드 추가
+  - **순정 CAN 교차로 통과 중 `atcType` 유지 (`N3`)**: `turn_info in (1, 2)`에 한해 노드 통과 후 `-25 m`까지 부호 있는 거리를 유지해 `PatchCanDistOffsetM >= 0`에서도 교차로 중간 이탈 없이 `DH_TURN_HOLD_NEW`가 매끄럽게 턴 해제를 제어(`TbtBlinker` 및 분기 `3, 4`는 기존 `> 0.0` 유지)
+  - **외부 내비 고속도로 판정 일치 (`N4a`) & 동일 방향 연속 턴 래치 해제 (`N4b`)**: `carrot_serv.py`에서 외부 `carrotNavi` 활성 시 `roadcate in (0, 1)`을 `signal_road_policy`/`blink_source`와 일치시키고, `blink_tbt.py`에서 `cancel_reason == 'turn_started'` 상태의 `+30 m` 다음 턴 점프 시만 정상 리셋(운전자 거부 `driver` 하드 취소는 100% 보존)
 - **`v4.8` 독립 감사 지적 결함 일괄 보강 (`apply_patch.py`, `blink_tbt.py`, `blink_source.py`, `desire_helper.py`, `dispatcher.py`)**:
   - **설정 JSON 중복 제거 및 스키마 고유성 검증 (`M1`)**: `SteerRatioHighSpeedRate` 4회 중복 주입 결함 제거, `by_name` 즉시 갱신, 기존 기기 중복 항목 자동 정리(self-healing) 및 `--check` 시 전체 파라미터 이름 고유성 검증 강제
   - **`TbtBlinker` 하드 취소 보존·재시도 예산·누적 유예 예산 (`M2`, `M3`, `m1`)**: `route_jump`가 운전자의 강제 거부(`hard=True`)를 소프트 취소로 덮어쓰지 못하도록 차단하고 활성 단계에서만 반응, 차선변경 중단(`interrupted`) 즉시 하드 취소 및 소프트 재무장 횟수 상한(분기당 최대 2회 / 핸들 터치 최대 3회) 적용, 지오메트리 순간 드롭 유예에 누적 예산(`0.25s/1.0s`) 추가 및 `canValid/steerFault/gear/vEgo`를 하드 안전 게이트로 승격

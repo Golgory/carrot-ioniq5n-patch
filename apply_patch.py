@@ -144,7 +144,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.05-ioniq5n-v4.8"
+PATCH_VERSION = "2026.12.05-ioniq5n-v4.9"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -872,7 +872,10 @@ CARSTATE_HELPER_METHODS = """  @staticmethod
             self._consume_single_stub_values(self.navi_stub_09a, link_class)
 
   def _update_ioniq5n_turn_output(self, ret, link_class=0, hda_fresh=False):
-    self.vehicleNaviTurns = [t for t in self.vehicleNaviTurns if t["target"] >= self.totalDistance - 5.0]
+    self.vehicleNaviTurns = [
+      t for t in self.vehicleNaviTurns
+      if t["target"] >= self.totalDistance - (25.0 if int(t.get("turn_info", -1)) in (1, 2) else 5.0)
+    ]
     self.vehicleNaviSubExits = [s for s in self.vehicleNaviSubExits if s["target"] >= self.totalDistance - 30.0]
     ret.vehicleNaviTurnInfo = -1
     ret.vehicleNaviTurnDistance = 0.0
@@ -888,8 +891,10 @@ CARSTATE_HELPER_METHODS = """  @staticmethod
       return
     if self.vehicleNaviTurns:
       t0 = self.vehicleNaviTurns[0]
-      ret.vehicleNaviTurnInfo = int(t0["turn_info"])
-      ret.vehicleNaviTurnDistance = float(max(0.0, t0["target"] - self.totalDistance - self.patchCanDistOffsetM))
+      _ti0 = int(t0["turn_info"])
+      _rem0 = t0["target"] - self.totalDistance - self.patchCanDistOffsetM
+      ret.vehicleNaviTurnInfo = _ti0
+      ret.vehicleNaviTurnDistance = float(max(-24.5, _rem0)) if _ti0 in (1, 2) else float(max(0.0, _rem0))
       ret.vehicleNaviTurnAngle = float(t0["angle"])
       ret.vehicleNaviTurnNextLanes = int(t0["lanes"])
       if len(self.vehicleNaviTurns) > 1:
@@ -964,9 +969,12 @@ CARSTATE_TBT_REAR_NEW = """    if self.CP.enableBsm:  # [IONIQ5N_V4_REAR_15M]
 # 6. carrot_serv.py bridge (v4: Highway 2km early exit LC + 600m decel gate + pause <400m)
 # ---------------------------------------------------------------------------
 CARROT_SERV_FORK_DIST_OLD = "    start_fork_dist = np.interp(self.nRoadLimitSpeed, [30, 50, 100], [160, 200, 350])"
-CARROT_SERV_FORK_DIST_NEW = """    start_fork_dist = np.interp(self.nRoadLimitSpeed, [30, 50, 100], [160, 200, 350])  # [IONIQ5N_V46_HW_2KM_FORK]
+CARROT_SERV_FORK_DIST_NEW = """    start_fork_dist = np.interp(self.nRoadLimitSpeed, [30, 50, 100], [160, 200, 350])  # [IONIQ5N_V49_HW_2KM_FORK]
     _plc_hw = getattr(self, "_patch_hw_link_class", 0)
-    if x_turn_info in (3, 4) and _plc_hw == 1:
+    _ext_navi_on = bool(getattr(self, "carrot_navi_active", False))
+    _ext_rc = int(getattr(self, "roadcate", 8))
+    _is_hw_serv = (_ext_rc in (0, 1)) if _ext_navi_on else (_plc_hw == 1)
+    if x_turn_info in (3, 4) and _is_hw_serv:
       start_fork_dist = max(start_fork_dist, getattr(self, "_patch_hw_exit_lc_dist", 2000.0))
     elif x_turn_info in (3, 4) and _plc_hw == 2:
       start_fork_dist = max(start_fork_dist, min(1000.0, getattr(self, "_patch_hw_exit_lc_dist", 2000.0)))
@@ -1024,7 +1032,7 @@ CARROT_SERV_BRIDGE = """    ### [IONIQ5N_CAN_ATC_NOO_PATCH] 순정 CAN(ADASIS v2
       can_seg_lim = float(getattr(CS, "vehicleNaviSegmentSpeedLimit", 0.0))
       if getattr(CS, "speedLimit", 0) <= 0 and can_seg_lim >= 30.0:
         self.nRoadLimitSpeed = int(can_seg_lim)
-      if can_turn_info > 0 and can_turn_dist > 0.0:
+      if (can_turn_info in (1, 2) and can_turn_dist > -25.0) or (can_turn_info > 0 and can_turn_dist > 0.0):
         self.xTurnInfo = can_turn_info
         self.xDistToTurn = can_turn_dist
         self.xTurnInfoNext = int(getattr(CS, "vehicleNaviTurnNextInfo", -1))
@@ -1034,7 +1042,7 @@ CARROT_SERV_BRIDGE = """    ### [IONIQ5N_CAN_ATC_NOO_PATCH] 순정 CAN(ADASIS v2
         can_dest = float(getattr(CS, "vehicleNaviDestDistance", 0.0))
         if can_dest > 0.0:
           self.nGoPosDist = int(can_dest)
-        if can_turn_info in (3, 4) and can_turn_dist <= getattr(self, "_patch_noo_arm_dist", 600.0):
+        if can_turn_info in (3, 4) and 0.0 < can_turn_dist <= getattr(self, "_patch_noo_arm_dist", 600.0):
           _patch_can_fork_cap_dist = can_turn_dist
         if can_turn_dist <= 2050.0:
           self.active_carrot = max(self.active_carrot, 6)
@@ -1285,9 +1293,11 @@ DH_TURN_HOLD_OLD = """    if maneuver_type == "turn" and abs(carstate.steeringAn
       self.turn_disable_count = int(10.0 / DT_MDL)
     else:
       self.turn_disable_count = max(0, self.turn_disable_count - 1)"""
-DH_TURN_HOLD_NEW = """    _steer_abs = abs(float(getattr(carstate, "steeringAngleDeg", 0.0)))  # [IONIQ5N_V48_TURN_HOLD]
+DH_TURN_HOLD_NEW = """    _steer_raw = float(getattr(carstate, "steeringAngleDeg", 0.0))  # [IONIQ5N_V49_TURN_HOLD]
+    _steer_abs = abs(_steer_raw) if math.isfinite(_steer_raw) else 0.0
     if maneuver_type == "turn":
-      self._turn_peak_steer = max(getattr(self, "_turn_peak_steer", 0.0), _steer_abs)
+      if math.isfinite(_steer_raw):
+        self._turn_peak_steer = max(getattr(self, "_turn_peak_steer", 0.0), _steer_abs)
       _yr0 = abs(float(modeldata.orientationRate.z[0])) if len(modeldata.orientationRate.z) > 0 else 0.0
       if math.isfinite(_yr0):
         self._turn_yaw_accum = getattr(self, "_turn_yaw_accum", 0.0) + _yr0 * DT_MDL
@@ -1297,7 +1307,7 @@ DH_TURN_HOLD_NEW = """    _steer_abs = abs(float(getattr(carstate, "steeringAngl
     _yaw_done = (self._turn_yaw_accum >= 1.1345 and self._turn_peak_steer >= 55.0 and
                  _steer_abs <= max(45.0, self._turn_peak_steer * 0.65) and
                  orientation_rate_future < orientation_rate * 0.70)
-    _peak_unwind = (self._turn_peak_steer >= 80.0 and
+    _peak_unwind = (self._turn_yaw_accum >= 0.7854 and self._turn_peak_steer >= 80.0 and
                     _steer_abs <= self._turn_peak_steer * 0.70 and
                     orientation_rate_future < orientation_rate * 0.65)
     if maneuver_type == "turn" and (_yaw_done or _peak_unwind):
@@ -1358,7 +1368,7 @@ DH_DASHED_CLEAR_OLD = """    atc_dashed_clear = (
       not getattr(carstate, 'rightBlindspot', True) and getattr(carstate, 'tbtRearInputsAvailable', False) and
       not getattr(carstate, 'tbtRightRearBlocked', True) and right_front_clear(radarState)
     )"""
-DH_DASHED_CLEAR_NEW = """    _is_left_atc = self.atc_type in ('fork left', 'atc left')  # [IONIQ5N_V48_SAFE_GATE]
+DH_DASHED_CLEAR_NEW = """    _is_left_atc = self.atc_type in ('fork left', 'atc left')  # [IONIQ5N_V49_SAFE_GATE]
     _side_name = 'left' if _is_left_atc else 'right'
     _rear_blk = getattr(carstate, 'tbtLeftRearBlocked', True) if _is_left_atc else getattr(carstate, 'tbtRightRearBlocked', True)
     _bsd_now = getattr(carstate, 'leftBlindspot', True) if _is_left_atc else getattr(carstate, 'rightBlindspot', True)
@@ -1375,8 +1385,8 @@ DH_DASHED_CLEAR_NEW = """    _is_left_atc = self.atc_type in ('fork left', 'atc 
     _atc_wrong_lane_turn = (
       not _manual_driver_enabled and self.atc_type in ('turn left', 'turn right') and side is not None and
       self.turn_direction == TurnDirection.none and
-      v_ego > (35.0 / 3.6) and side.lane_line_info_raw in (10, 15, 30, 35) and
-      side.lane_change_available and side.lane_width >= 2.6
+      v_ego > (35.0 / 3.6) and (side.lane_line_info_raw // 10 in (1, 3)) and
+      (side.lane_available or side.edge_available) and side.lane_width >= 2.6
     )
     if _atc_no_enterable_lane or _atc_wrong_lane_turn:
       desire_enabled = False
@@ -1414,7 +1424,7 @@ DH_SEAL_BYPASS_NEW = """              # [IONIQ5N_V4_NO_BYPASS] Never allow pure 
 # 13. tools/jetlink/blink_tbt.py (v4: Symmetric L+R TBT Blinker + Safe Highway Auto-Overtake!)
 # ---------------------------------------------------------------------------
 BLINK_TBT_FULL = '''"""TBT (Left & Right) + Safe Highway Auto-Overtake physical SPAS indicator controller."""
-# [IONIQ5N_V48_BLINK_TBT]
+# [IONIQ5N_V49_BLINK_TBT]
 import math
 from openpilot.common.atc_params import RIGHT_LANE_CHANGE_MAX_M
 from openpilot.selfdrive.controls.lib.desire_lib.constants import LANE_CHANGE_SPEED_MIN
@@ -1604,7 +1614,9 @@ class TbtBlinker:
     if previous is not None and distance > previous + 30:
       if self.phase in ('waiting', 'changing', 'finishing'):
         return self.cancel('route_jump', now, hard=False)
-      if self.phase == 'idle':
+      if self.phase == 'cancelled' and self.cancel_reason == 'turn_started':
+        self._reset_maneuver('route_next')
+      elif self.phase == 'idle':
         self.ready_since, self.geom_drop_since, self.geom_drop_total = None, None, 0.0
     opp_blinker = cs.rightBlinker if self.side == 'left' else cs.leftBlinker
     if manual or opp_blinker:
@@ -3155,7 +3167,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             (
                 repo / "openpilot/selfdrive/carrot/carrot_serv.py",
                 [
-                    ("carrot_serv:hw_2km_fork", lambda t: replace_once(t, CARROT_SERV_FORK_DIST_OLD, CARROT_SERV_FORK_DIST_NEW, "[IONIQ5N_V46_HW_2KM_FORK]")),
+                    ("carrot_serv:hw_2km_fork", lambda t: replace_once(t, CARROT_SERV_FORK_DIST_OLD, CARROT_SERV_FORK_DIST_NEW, "[IONIQ5N_V49_HW_2KM_FORK]")),
                     ("carrot_serv:pause_400m", lambda t: replace_once(t, CARROT_SERV_PAUSE_OLD, CARROT_SERV_PAUSE_NEW, "[IONIQ5N_V4_PAUSE_400M]")),
                     ("carrot_serv:can_atc_bridge", lambda t: insert_before(t, CARROT_SERV_ANCHOR, CARROT_SERV_BRIDGE, "IONIQ5N_CAN_ATC_NOO_PATCH")),
                     ("carrot_serv:fork_cap", lambda t: insert_after(t, CARROT_SERV_FORK_CAP_ANCHOR, CARROT_SERV_FORK_CAP_ADD, "[IONIQ5N_FORK_CAP]")),
@@ -3195,16 +3207,16 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("desire:init", lambda t: replace_once(t, DH_INIT_OLD, DH_INIT_NEW, "[IONIQ5N_V48_DH_INIT]")),
                     ("desire:params_tbt", lambda t: replace_once(t, DH_PARAMS_TBT_OLD, DH_PARAMS_TBT_NEW, "[IONIQ5N_V4_DH_TBT]")),
                     ("desire:params_100", lambda t: insert_after(t, DH_PARAMS_100_ANCHOR, DH_PARAMS_100_ADD, "[IONIQ5N_V4_DH_PARAMS]")),
-                    ("desire:turn_hold_yaw", lambda t: replace_once(t, DH_TURN_HOLD_OLD, DH_TURN_HOLD_NEW, "[IONIQ5N_V48_TURN_HOLD]")),
+                    ("desire:turn_hold_yaw", lambda t: replace_once(t, DH_TURN_HOLD_OLD, DH_TURN_HOLD_NEW, "[IONIQ5N_V49_TURN_HOLD]")),
                     ("desire:pre_signal_1.0s", lambda t: replace_once(t, DH_TBT_ADMIT_OLD, DH_TBT_ADMIT_NEW, "[IONIQ5N_V48_PRE_SIGNAL]")),
                     ("desire:left_auto_lc", lambda t: replace_once(t, DH_MANUAL_LEFT_OLD, DH_MANUAL_LEFT_NEW, "[IONIQ5N_V4_LEFT_AUTO]")),
-                    ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V48_SAFE_GATE]")),
+                    ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V49_SAFE_GATE]")),
                     ("desire:seal_bypass", lambda t: replace_once(t, DH_SEAL_BYPASS_OLD, DH_SEAL_BYPASS_NEW, "[IONIQ5N_V4_NO_BYPASS]")),
                 ],
             ),
             (
                 repo / "tools/jetlink/blink_tbt.py",
-                [("blink_tbt:lr+overtake", lambda t: replace_whole(t, BLINK_TBT_FULL, "[IONIQ5N_V48_BLINK_TBT]"))],
+                [("blink_tbt:lr+overtake", lambda t: replace_whole(t, BLINK_TBT_FULL, "[IONIQ5N_V49_BLINK_TBT]"))],
             ),
             (
                 repo / "tools/jetlink/blink_source.py",
