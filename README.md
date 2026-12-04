@@ -11,20 +11,21 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v4`)
+## 포함 패치 내역 (`v4.2`)
 - `generator/hyundai/hyundai_canfd.dbc` + `hyundai_canfd_generated.dbc`: Ioniq 5 N 고속도로 램프 곡률(`0x4DC`, path=9)·램프 세그먼트(`0x4C1`, 예비) 추가 (scons DBC 재생성 안전 + 동적 `name_to_msg` 가드)
 - `car.capnp`: `CarState` 순정 CAN 회전/분기/목적지/좌후방/링크클래스 필드(`@133~@142`) 추가 (업스트림 번호 충돌 자동 사전 검사 포함)
-- `params_keys.h` + `carrot_settings.json`: 당근웹 설정 대분류 5번째 탭 **`패치(실험)`** (`PATCH_EXP`), 4개 소그룹 **19개** 실시간 ON/OFF·숫자 제어 항목
-  - **순정 CAN ATC (6)**: `PatchCanAtcEnable`, `PatchCanCityTurnEnable`, `PatchCanLeftAtcAutoLc`, `PatchCanTurnMinAngle`, `PatchCanArterialForkAngle`, `PatchCanDestStopEnable`
+- `params_keys.h` + `carrot_settings.json`: 당근웹 설정 대분류 5번째 탭 **`패치(실험)`** (`PATCH_EXP`), 4개 소그룹 **21개** 실시간 ON/OFF·숫자 제어 항목
+  - **순정 CAN ATC (6)**: `PatchCanAtcEnable`, `PatchCanCityTurnEnable`, `PatchCanLeftAtcAutoLc`, `PatchCanTurnMinAngle`, `PatchCanArterialForkAngle`, `PatchCanDestStopEnable`(기본 OFF·안전 비활성화)
   - **고속도로 NOO·램프 (5)**: `PatchCanHighwayNooEnable`, `PatchCanHwExitLcDist`(2000m), `PatchCanRamp4dcEnable`, `PatchCanNooForkMaxSpeed`, `PatchCanNooArmDist`
   - **고속도로 안전 자동 추월 (5)**: `PatchCanAutoOvertakeEnable`, `PatchCanAutoOvertakeReturn`, `PatchCanOvertakeMinSpeed`(70), `PatchCanOvertakeSpeedDiff`(15), `PatchCanOvertakeBlockDist`(2000m)
-  - **커브·안전 튜닝 (3)**: `PatchCanSideSafeGapSec`(0.9s), `PatchCanNonHighwayCurve`, `PatchCanDistOffsetM`
-- **차선변경 5중 안전게이트 (`atc_gap.py`, `side_state.py`, `carstate.py`, `desire_helper.py`)**:
-  - 측전방 안전거리 `5.0 m → max(12 m, v_ego × 0.9 s)`(60 km/h 15 m, 100 km/h 25 m) + 전방 코너 레이더 체크
-  - `0x162`/`0x1EA` 실측 가능 구간 후방 15 m 거리 + OEM 도플러 BSD(`0x1BA`/`0x1E5`)를 좌·우(`tbtLeftRearBlocked` / `tbtRightRearBlocked`) 양쪽 적용 (Ioniq 5 N 19.9 m/20.0 m 포화 과차단 회피)
-  - 실선(백색 실선·황색 실선) 침범 및 깜박이 없는 자동 차선변경 우회 경로 봉쇄 + **SPAS 깜박이 1.2초 사전 예고 의무화**
-- **좌회전·좌측 분기 완전 지원 + 고속도로 2 km 조기 진출 + 안전 자동 추월 (`tbt_signal.py`, `hyundai_kick.py`, `signal_road_policy.py`, `blink_tbt.py`, `blink_source.py`, `carrot_serv.py`)**:
-  - 좌·우 대칭 TBT 자동 차선변경 & SPAS 깜박이 출력(`CanfdBlinkerKick`) 지원
-  - 순정 CAN `LinkClass=1` 고속도로 판정 연동으로 분기 `2,000 m` 전방부터 진출 차로 선제 이동 (감속은 `600 m` 이내만 작동)
-  - 고속도로 본선 5중 안전게이트 자동 추월 + **분기 `2,000 m` 이내 추월 원천 금지(Veto)** + 추월 후 우측 차로 안전 복귀
+  - **안전거리·클러스터·UI 튜닝 (5)**: `PatchCanSideSafeGapSec`(0.9s), `PatchCanNonHighwayCurve`(기본 OFF), `PatchCanDistOffsetM`, `PatchCanClusterDashedLine`(기본 ON), `PatchCanCleanMiciHud`(기본 ON)
+- **직선 유령 브레이킹 제거 (`carstate.py`)**:
+  - `0x4BA ptype=16 (v0=3, v1=11)` 구간 속성의 목적지 정지(`xTurnInfo=7`) 오발동 완전 제거 (`PatchCanDestStopEnable=0`)
+  - `PatchCanNonHighwayCurve` 기본 OFF 전환 + ON 시에도 `LinkClass=5` 국도는 `<= 55 km/h` 급커브에만 제한 작동
+- **차선변경 5중 안전게이트 + Ioniq 5 N 점선 코드 수정 (`atc_gap.py`, `side_state.py`, `carstate.py`, `desire_helper.py`, `blink_tbt.py`)**:
+  - 아이오닉 5 N `CAM_0x362` 실출력 코드(`10` 백색 점선 / `30` 청색 점선)와 `15/35`를 모두 허용 `(10, 15, 30, 35)`하고 백색·황색·청색 실선(`11/12/14/2x/31/34`) 100% 차단
+  - 측전방 안전거리 `max(12 m, v_ego × 0.9 s)` + 전방 코너 레이더 체크, `0x162`/`0x1EA` 후방 15 m + OEM 도플러 BSD(`0x1BA`/`0x1E5`), **SPAS 깜박이 1.2초 사전 예고 의무화**
+- **클러스터·HUD 차선 종류 구분 & 콤마 4 UI 정돈 (`hyundaicanfd.py`, `mici/onroad/hud_renderer.py`, `mici/onroad/model_renderer.py`)**:
+  - `CAR.HYUNDAI_IONIQ_5_N`을 `NON_DBC_CLUSTER_VALUE_CARS`/`DASHED_LANE_CARS`에 편입해 순정 클러스터 & HUD(`CcncClusterDisplay=1`)에 초록 점선(`10`)·백색 점선(`8`)·백색 실선(`2`)·황색/BSD 주황 실선(`4`)·미감지(`14`) 구분 표시 + C4 버스전용차선(`3x`) 하늘색 렌더링
+  - 콤마 4(`mici`) 하단 물결 무늬(`speed_bg.png`) 제거, 속도/SET/기어/간격/`vNAVI`/타깃 속도·커브 배지 비중첩 정렬, 상단 디버그 잔상 제거, 우상단 `[L / R]` 실시간 차선 종류 배지 추가
 - `server/features/tools/{actions,dispatcher}.py`, `web/index.html`, `web/js/patch_pull.js`: `repo_lock` 보호 + 업그레이드 시 자동 `--revert → --check → apply` 당근웹 `[패치 pull]` 버튼
