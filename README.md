@@ -11,7 +11,12 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v4.5.1`)
+## 포함 패치 내역 (`v4.6`)
+- **`v4.6` 주행 개선 (`blink_tbt.py`, `blink_source.py`, `carrot_serv.py`, `desire_helper.py`)**:
+  - **고속도로 감속/합류 차선 진입 보강**: 야간 감속차로 가드레일 구간(`edgeR=2.8~3.0m`, `laneWidth=2.40~2.48m`)에서 진입이 거부되던 임계를 `edge >= 2.65m` · `laneWidth > 2.35m`로 현실화하고, 0.20초 지오메트리 순간 드롭 그레이스 추가(BSD·후방·점선·전방 레이더 핵심 안전 게이트 100% 유지)
+  - **`LinkClass=2`(고속화도로·IC/JC 연결로) 조기 차선변경 1,000m & 국도 좌/우회전 350m 확대**: 신호등 감지는 `LC=1`에서만 중단하도록 안전을 지키면서, IC/JC 램프 합류·진출 차선변경은 1,000m 전부터, 국도 턴 차로 확보 이동은 350m 전부터 시작
+  - **턴 차선 위치 가드 & `TbtBlinker` 영구 잠금 해제**: 일시적 핸들 터치(`steeringPressed`) 후 4.0초 경과 시 자동 재무장(반대 깜박이·수동 취소 시에는 기존대로 영구 취소 유지), 35 km/h 이상에서 턴 방향 옆에 점선 주행차로가 남아 있을 때 순수 ATC 90도 턴 오발동 억제
+  - **국도 90도 턴 중간 이탈 방지**: `desire_helper._check_desire_state` 조기 턴 취소 각도를 `80° → 125°` + `0.35초` 복원 확인으로 보정해 회전 도중 `desire=none`으로 풀리는 현상 제거
 - **`v4.5.1` 긴급 수정 (`mici/onroad/model_renderer.py`)**:
   - 실차 온로드 진입 직후 `cereal.messaging.SubMaster`에 `"controlsState" in sm` 멤버십 검사를 호출할 때 `__contains__` 미구현으로 `KeyError: 0`이 발생해 UI가 반복 크래시하던 결함을 `getattr(sm, "valid", {}).get("controlsState", False)`로 수정
 - **클러스터·HUD 레이더 주변차량 6슬롯 보강 (`hyundaicanfd.py`, `PatchCanClusterRadarObjects`)**:
