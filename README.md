@@ -11,7 +11,10 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v4.6`)
+## 포함 패치 내역 (`v4.7`)
+- **`v4.7` 고속 SR 배율 옵션 추가 (`SteerRatioHighSpeedRate`, `steer_ratio.py`, `controlsd.py`)**:
+  - 당근웹 **조향 → 조향감 (`STEER_FEEL`)**에 **`고속 SR 배율(100)`** (`SteerRatioHighSpeedRate`, `50~150%`, 기본 `100%`) 옵션 추가
+  - `40 km/h` 이상부터 `150 km/h`까지 선형적으로 SR 배율 적용 (`100%`: 변화 없음, 예: `120%` → `95 km/h` 1.1배 / `150 km/h` 1.2배, `108%` → `95 km/h` 1.04배 / `150 km/h` 1.08배) — 저속 회전 응답성은 유지하면서 고속 직진 안정성 강화
 - **`v4.6` 주행 개선 (`blink_tbt.py`, `blink_source.py`, `carrot_serv.py`, `desire_helper.py`)**:
   - **고속도로 감속/합류 차선 진입 보강**: 야간 감속차로 가드레일 구간(`edgeR=2.8~3.0m`, `laneWidth=2.40~2.48m`)에서 진입이 거부되던 임계를 `edge >= 2.65m` · `laneWidth > 2.35m`로 현실화하고, 0.20초 지오메트리 순간 드롭 그레이스 추가(BSD·후방·점선·전방 레이더 핵심 안전 게이트 100% 유지)
   - **`LinkClass=2`(고속화도로·IC/JC 연결로) 조기 차선변경 1,000m & 국도 좌/우회전 350m 확대**: 신호등 감지는 `LC=1`에서만 중단하도록 안전을 지키면서, IC/JC 램프 합류·진출 차선변경은 1,000m 전부터, 국도 턴 차로 확보 이동은 350m 전부터 시작
