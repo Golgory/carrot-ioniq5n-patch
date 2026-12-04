@@ -11,7 +11,10 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v4.4`)
+## 포함 패치 내역 (`v4.5`)
+- **클러스터·HUD 레이더 주변차량 6슬롯 보강 (`hyundaicanfd.py`, `PatchCanClusterRadarObjects`)**:
+  - `CCNC_0x162` / `ADRV_0x1ea`의 빈 전방 2번(`FF_ALT`, 최대 150m) 및 좌/우전방(`LF`/`RF`, 최대 120m, 실차 양수 횡거리 `[1.3..4.5m]` 인코딩 준수) 슬롯을 오픈파일럿 레이더(`leadLeft/leadsLeft`, `leadRight/leadsRight`, `leadTwo/leadsCenter`)로 보강
+  - 비상 백업용 **3단 선택 모드 (`0: OFF 순정 백업 / 1: Auto 빈 슬롯 보강[기본] / 2: ON 레이더 우선`)** 지원 — 당근웹 `패치(실험)` 탭에서 재부팅 없이 1초 내 즉시 전환 가능
 - **콤마 4(`mici`) 레인모드 / 레인리스 모드 색상 구분 (`mici/onroad/model_renderer.py`, `mici/onroad/hud_renderer.py`)**:
   - 주행 중 `controlsState.activeLaneLine`에 따라 중앙 주행 경로 색상을 **레인모드 = 선명한 시안-블루(타력/비활성 스로틀 시 연한 아이스블루)** vs **레인리스 모드 = 기존 초록색(비활성 스로틀 시 흰회색)**으로 즉시 구분 표시 (`OverlayLayer` 캐시 키에 `activeLaneLine` 반영으로 지연 없는 즉각 전환, 실험모드 가속 그라데이션 보존)
   - Clean HUD 좌하단 속도 카드 상단 여백(`x: 10..88, y: 82..104`)에 **`레인모드`(파랑) / `레인리스`(초록)** 초소형 모드 배지 추가 (비중첩 배치, 미개입 시 차분한 회색)
@@ -22,11 +25,11 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch
   - 사전 깜박이 예고 `1.0초` 정합 및 고속도로 분기 기본 상한속도 `PatchCanNooForkMaxSpeed` `80 km/h` 상향
 - `generator/hyundai/hyundai_canfd.dbc` + `hyundai_canfd_generated.dbc`: Ioniq 5 N 고속도로 램프 곡률(`0x4DC`, path=9)·램프 세그먼트(`0x4C1`, 예비) 추가 (scons DBC 재생성 안전 + 동적 `name_to_msg` 가드)
 - `car.capnp`: `CarState` 순정 CAN 회전/분기/목적지/좌후방/링크클래스 필드(`@133~@142`) 추가 (업스트림 번호 충돌 자동 사전 검사 포함)
-- `params_keys.h` + `carrot_settings.json`: 당근웹 설정 대분류 5번째 탭 **`패치(실험)`** (`PATCH_EXP`), 4개 소그룹 **21개** 실시간 ON/OFF·숫자 제어 항목
+- `params_keys.h` + `carrot_settings.json`: 당근웹 설정 대분류 5번째 탭 **`패치(실험)`** (`PATCH_EXP`), 4개 소그룹 **22개** 실시간 ON/OFF·숫자 제어 항목
   - **순정 CAN ATC (6)**: `PatchCanAtcEnable`, `PatchCanCityTurnEnable`, `PatchCanLeftAtcAutoLc`, `PatchCanTurnMinAngle`, `PatchCanArterialForkAngle`, `PatchCanDestStopEnable`(기본 OFF·안전 비활성화)
   - **고속도로 NOO·램프 (5)**: `PatchCanHighwayNooEnable`, `PatchCanHwExitLcDist`(2000m), `PatchCanRamp4dcEnable`, `PatchCanNooForkMaxSpeed`, `PatchCanNooArmDist`
   - **고속도로 안전 자동 추월 (5)**: `PatchCanAutoOvertakeEnable`, `PatchCanAutoOvertakeReturn`, `PatchCanOvertakeMinSpeed`(70), `PatchCanOvertakeSpeedDiff`(15), `PatchCanOvertakeBlockDist`(2000m)
-  - **안전거리·클러스터·UI 튜닝 (5)**: `PatchCanSideSafeGapSec`(0.9s), `PatchCanNonHighwayCurve`(기본 OFF), `PatchCanDistOffsetM`, `PatchCanClusterDashedLine`(기본 ON), `PatchCanCleanMiciHud`(기본 ON)
+  - **안전거리·클러스터·UI 튜닝 (6)**: `PatchCanSideSafeGapSec`(0.9s), `PatchCanNonHighwayCurve`(기본 OFF), `PatchCanDistOffsetM`, `PatchCanClusterDashedLine`(기본 ON), `PatchCanClusterRadarObjects`(0:OFF/1:Auto/2:ON), `PatchCanCleanMiciHud`(기본 ON)
 - **직선 유령 브레이킹 제거 (`carstate.py`)**:
   - `0x4BA ptype=16 (v0=3, v1=11)` 구간 속성의 목적지 정지(`xTurnInfo=7`) 오발동 완전 제거 (`PatchCanDestStopEnable=0`)
   - `PatchCanNonHighwayCurve` 기본 OFF 전환 + ON 시에도 `LinkClass=5` 국도는 `<= 55 km/h` 급커브에만 제한 작동
