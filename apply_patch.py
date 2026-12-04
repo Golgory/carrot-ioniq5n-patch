@@ -2,6 +2,15 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN ADASIS v2 ATC, NOO & Safe Auto-Overtake Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v4.7 Upgrades (High-Speed SteerRatio Multiplier — SteerRatioHighSpeedRate):
+  - FEATURE #9 (고속 SR 배율 — SteerRatioHighSpeedRate, 50~150%, default 100%):
+      * Add persistent INT parameter SteerRatioHighSpeedRate in openpilot/common/params_keys.h and expose it
+        in carrot_settings.json under Steering Feel (조향감 / STEER_FEEL) right below SteerRatioRate.
+      * In openpilot/selfdrive/controls/lib/steer_ratio.py & controlsd.py, linearly interpolate the SR
+        multiplier from 1.0x at <= 40 km/h to (SteerRatioHighSpeedRate/100)x at >= 150 km/h (e.g., 120% ->
+        1.1x at 95 km/h, 1.2x at 150 km/h; 100% = no change), improving high-speed straight stability while
+        preserving low-speed (< 40 km/h) 90-degree turn responsiveness and 100% test compatibility.
+
 v4.6 Upgrades (from Dec 4 Night 44.32 km / 44-segment 00000484 real-world road-test analysis):
   - FIX #1 (Highway Exit Deceleration Lane & LC=2 Expressway Merge — blink_tbt.py, blink_source.py, carrot_serv.py):
       * Extend LinkClass==2 (Korean expressways / IC-JC connectors) fork lane-change horizon to 1,000 m
@@ -135,7 +144,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.05-ioniq5n-v4.6"
+PATCH_VERSION = "2026.12.05-ioniq5n-v4.7"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -159,6 +168,8 @@ PATCHED_REL_FILES = [
     "openpilot/selfdrive/controls/lib/desire_helper.py",
     "tools/jetlink/blink_tbt.py",
     "tools/jetlink/blink_source.py",
+    "openpilot/selfdrive/controls/lib/steer_ratio.py",
+    "openpilot/selfdrive/controls/controlsd.py",
     "openpilot/selfdrive/ui/mici/onroad/hud_renderer.py",
     "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",
 ]
@@ -230,7 +241,8 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanDistOffsetM", {PERSISTENT, INT, "0"}},
     {"PatchCanClusterDashedLine", {PERSISTENT, BOOL, "1"}},
     {"PatchCanClusterRadarObjects", {PERSISTENT, INT, "1"}},
-    {"PatchCanCleanMiciHud", {PERSISTENT, BOOL, "1"}},"""
+    {"PatchCanCleanMiciHud", {PERSISTENT, BOOL, "1"}},
+    {"SteerRatioHighSpeedRate", {PERSISTENT, INT, "100"}},"""
 
 # ---------------------------------------------------------------------------
 # 4. carrot_settings.json: 5th Category "패치(실험)" (PATCH_EXP) + 22 items
@@ -431,6 +443,18 @@ PATCH_SETTING_PARAMS = [
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
     },
     {
+        "group": "조향튜닝", "egroup": "LAT", "cgroup": "转向",
+        "name": "SteerRatioHighSpeedRate",
+        "title": "고속 SR 배율(100)",
+        "descr": "40km/h 이상부터 150km/h까지 선형적으로 SR 배율 적용\n(100: 변화 없음, 예: 120 → 95km/h 1.1배, 150km/h 1.2배)",
+        "etitle": "High-Speed SR Ratio(100)",
+        "edescr": "Linearly apply SR multiplier from 40 km/h to 150 km/h\n(100: no change, e.g. 120 -> 1.1x at 95 km/h, 1.2x at 150 km/h)",
+        "ctitle": "高速 SR 倍率(100)",
+        "cdescr": "从 40km/h 到 150km/h 线性应用 SR 倍率\n(100: 无变化，例: 120 → 95km/h 1.1倍，150km/h 1.2倍)",
+        "min": 50, "max": 150, "default": 100, "unit": 1,
+        "display_unit": "percent",
+    },
+    {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanNooForkMaxSpeed",
         "title": "고속도로 분기 진입 목표 상한속도(80km/h)",
@@ -473,6 +497,18 @@ PATCH_SETTING_PARAMS = [
         "ctitle": "超车完成后安全自动回右道",
         "cdescr": "完成超车并通过右侧全部安全检查后自动开启右转向灯返回原车道。",
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+    },
+    {
+        "group": "조향튜닝", "egroup": "LAT", "cgroup": "转向",
+        "name": "SteerRatioHighSpeedRate",
+        "title": "고속 SR 배율(100)",
+        "descr": "40km/h 이상부터 150km/h까지 선형적으로 SR 배율 적용\n(100: 변화 없음, 예: 120 → 95km/h 1.1배, 150km/h 1.2배)",
+        "etitle": "High-Speed SR Ratio(100)",
+        "edescr": "Linearly apply SR multiplier from 40 km/h to 150 km/h\n(100: no change, e.g. 120 -> 1.1x at 95 km/h, 1.2x at 150 km/h)",
+        "ctitle": "高速 SR 倍率(100)",
+        "cdescr": "从 40km/h 到 150km/h 线性应用 SR 倍率\n(100: 无变化，例: 120 → 95km/h 1.1倍，150km/h 1.2倍)",
+        "min": 50, "max": 150, "default": 100, "unit": 1,
+        "display_unit": "percent",
     },
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
@@ -552,6 +588,18 @@ PATCH_SETTING_PARAMS = [
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
     },
     {
+        "group": "조향튜닝", "egroup": "LAT", "cgroup": "转向",
+        "name": "SteerRatioHighSpeedRate",
+        "title": "고속 SR 배율(100)",
+        "descr": "40km/h 이상부터 150km/h까지 선형적으로 SR 배율 적용\n(100: 변화 없음, 예: 120 → 95km/h 1.1배, 150km/h 1.2배)",
+        "etitle": "High-Speed SR Ratio(100)",
+        "edescr": "Linearly apply SR multiplier from 40 km/h to 150 km/h\n(100: no change, e.g. 120 -> 1.1x at 95 km/h, 1.2x at 150 km/h)",
+        "ctitle": "高速 SR 倍率(100)",
+        "cdescr": "从 40km/h 到 150km/h 线性应用 SR 倍率\n(100: 无变化，例: 120 → 95km/h 1.1倍，150km/h 1.2倍)",
+        "min": 50, "max": 150, "default": 100, "unit": 1,
+        "display_unit": "percent",
+    },
+    {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanClusterRadarObjects",
         "title": "클러스터·HUD 레이더 주변차량 보강",
@@ -577,6 +625,18 @@ PATCH_SETTING_PARAMS = [
         "ctitle": "清理Comma 4波浪背景并对齐数字与车道标",
         "cdescr": "移除Comma 4底部波浪底图，梳理车速与限速标签排版，并显示左右车道线类型标。",
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+    },
+    {
+        "group": "조향튜닝", "egroup": "LAT", "cgroup": "转向",
+        "name": "SteerRatioHighSpeedRate",
+        "title": "고속 SR 배율(100)",
+        "descr": "40km/h 이상부터 150km/h까지 선형적으로 SR 배율 적용\n(100: 변화 없음, 예: 120 → 95km/h 1.1배, 150km/h 1.2배)",
+        "etitle": "High-Speed SR Ratio(100)",
+        "edescr": "Linearly apply SR multiplier from 40 km/h to 150 km/h\n(100: no change, e.g. 120 -> 1.1x at 95 km/h, 1.2x at 150 km/h)",
+        "ctitle": "高速 SR 倍率(100)",
+        "cdescr": "从 40km/h 到 150km/h 线性应用 SR 倍率\n(100: 无变化，例: 120 → 95km/h 1.1倍，150km/h 1.2倍)",
+        "min": 50, "max": 150, "default": 100, "unit": 1,
+        "display_unit": "percent",
     },
 ]
 
@@ -2813,6 +2873,67 @@ def patch_dbc_by_id(text: str) -> tuple[str, str]:
     return out, "applied"
 
 
+# ---------------------------------------------------------------------------
+# 18. openpilot/selfdrive/controls/lib/steer_ratio.py & controlsd.py (v4.7 High-Speed SR Multiplier)
+# ---------------------------------------------------------------------------
+STEER_RATIO_FULL = '''import math  # [IONIQ5N_V47_HS_SR]
+
+
+DEFAULT_STEER_RATIO_RATE = 100.0
+MIN_STEER_RATIO_RATE = 30.0
+MAX_STEER_RATIO_RATE = 200.0
+DEFAULT_HIGH_SPEED_SR_RATE = 100.0
+MIN_HIGH_SPEED_SR_RATE = 50.0
+MAX_HIGH_SPEED_SR_RATE = 150.0
+HIGH_SPEED_SR_V_MIN_KPH = 40.0
+HIGH_SPEED_SR_V_MAX_KPH = 150.0
+MIN_STEER_RATIO = 0.1
+
+
+def apply_high_speed_steer_ratio(base_steer_ratio: float, high_speed_rate: float, v_ego: float) -> float:
+  sr = max(base_steer_ratio, MIN_STEER_RATIO)
+  if not math.isfinite(high_speed_rate) or not MIN_HIGH_SPEED_SR_RATE <= high_speed_rate <= MAX_HIGH_SPEED_SR_RATE:
+    high_speed_rate = DEFAULT_HIGH_SPEED_SR_RATE
+  if abs(high_speed_rate - DEFAULT_HIGH_SPEED_SR_RATE) < 1e-6 or not math.isfinite(v_ego):
+    return sr
+  v_kph = v_ego * 3.6
+  if v_kph <= HIGH_SPEED_SR_V_MIN_KPH:
+    return sr
+  t = min(1.0, (v_kph - HIGH_SPEED_SR_V_MIN_KPH) / (HIGH_SPEED_SR_V_MAX_KPH - HIGH_SPEED_SR_V_MIN_KPH))
+  mult = 1.0 + t * (high_speed_rate * 0.01 - 1.0)
+  return max(sr * mult, MIN_STEER_RATIO)
+
+
+def resolve_vehicle_model_steer_ratio(live_steer_ratio: float, steer_ratio_rate: float,
+                                      custom_steer_ratio: float,
+                                      high_speed_rate: float = DEFAULT_HIGH_SPEED_SR_RATE,
+                                      v_ego: float = 0.0) -> float:
+  live_steer_ratio = max(live_steer_ratio, MIN_STEER_RATIO)
+  custom_steer_ratio *= 0.1
+  if math.isfinite(custom_steer_ratio) and custom_steer_ratio > 1.0:
+    base_sr = custom_steer_ratio
+  else:
+    if not math.isfinite(steer_ratio_rate) or not MIN_STEER_RATIO_RATE <= steer_ratio_rate <= MAX_STEER_RATIO_RATE:
+      steer_ratio_rate = DEFAULT_STEER_RATIO_RATE
+    base_sr = max(live_steer_ratio * steer_ratio_rate * 0.01, MIN_STEER_RATIO)
+
+  return apply_high_speed_steer_ratio(base_sr, high_speed_rate, v_ego)
+'''
+
+CONTROLSD_SR_OLD = """    sr = resolve_vehicle_model_steer_ratio(lp.steerRatio,
+                                           self.params.get_float("SteerRatioRate"),
+                                           self.params.get_float("CustomSR"))"""
+CONTROLSD_SR_NEW = """    try:  # [IONIQ5N_V47_CONTROLSD_SR]
+      _hs_sr_rate = self.params.get_float("SteerRatioHighSpeedRate")
+    except Exception:
+      _hs_sr_rate = 100.0
+    sr = resolve_vehicle_model_steer_ratio(lp.steerRatio,
+                                           self.params.get_float("SteerRatioRate"),
+                                           self.params.get_float("CustomSR"),
+                                           _hs_sr_rate,
+                                           float(getattr(CS, "vEgo", 0.0)))"""
+
+
 def patch_car_capnp(text: str) -> tuple[str, str]:
     if "vehicleNaviLinkClass @142" in text:
         return text, "already"
@@ -2839,6 +2960,22 @@ def patch_carrot_settings_json(text: str) -> tuple[str, str]:
     elif menu[existing_cat] != PATCH_MENU_CATEGORY:
         menu[existing_cat] = PATCH_MENU_CATEGORY
         changed = True
+
+    # Ensure SteerRatioHighSpeedRate appears right after SteerRatioRate in STEER_FEEL menu
+    def _insert_hs_sr(nodes):
+        nonlocal changed
+        for node in nodes:
+            if node.get("id") == "STEER_FEEL" and isinstance(node.get("params"), list):
+                plist = node["params"]
+                if "SteerRatioHighSpeedRate" not in plist:
+                    if "SteerRatioRate" in plist:
+                        plist.insert(plist.index("SteerRatioRate") + 1, "SteerRatioHighSpeedRate")
+                    else:
+                        plist.append("SteerRatioHighSpeedRate")
+                    changed = True
+            if isinstance(node.get("groups"), list):
+                _insert_hs_sr(node["groups"])
+    _insert_hs_sr(menu)
 
     params = data.setdefault("params", [])
     by_name = {p.get("name"): idx for idx, p in enumerate(params) if p.get("name")}
@@ -2910,11 +3047,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             ),
             (
                 repo / "openpilot/common/params_keys.h",
-                [("params_keys:PatchCan*(22)", lambda t: insert_after(t, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanClusterRadarObjects"'))],
+                [("params_keys:PatchCan*(22)+HS_SR", lambda t: insert_after(t, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"SteerRatioHighSpeedRate"'))],
             ),
             (
                 repo / "openpilot/selfdrive/carrot_settings.json",
-                [("settings_json:PATCH_EXP(22)", patch_carrot_settings_json)],
+                [("settings_json:PATCH_EXP+HS_SR", patch_carrot_settings_json)],
             ),
             (
                 repo / "opendbc_repo/opendbc/car/hyundai/carstate.py",
@@ -3011,6 +3148,14 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("blink_src:update", lambda t: replace_once(t, BS_UPDATE_OLD, BS_UPDATE_NEW, "[IONIQ5N_V46_BS_UPD]")),
                     ("blink_src:lease_lr", lambda t: replace_once(t, BS_LEASE_OLD, BS_LEASE_NEW, "[IONIQ5N_V4_LEASE_LR]")),
                 ],
+            ),
+            (
+                repo / "openpilot/selfdrive/controls/lib/steer_ratio.py",
+                [("steer_ratio:high_speed_rate", lambda t: replace_whole(t, STEER_RATIO_FULL, "[IONIQ5N_V47_HS_SR]"))],
+            ),
+            (
+                repo / "openpilot/selfdrive/controls/controlsd.py",
+                [("controlsd:high_speed_sr", lambda t: replace_once(t, CONTROLSD_SR_OLD, CONTROLSD_SR_NEW, "[IONIQ5N_V47_CONTROLSD_SR]"))],
             ),
             (
                 repo / "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",
