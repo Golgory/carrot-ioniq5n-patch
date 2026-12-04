@@ -2,6 +2,28 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN ADASIS v2 ATC, NOO & Safe Auto-Overtake Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v4.2 Upgrades (from Dec 4 real-world road-test 0000047c analysis + Cluster/HUD & C4 UI):
+  - FIX #1 (Eliminate Phantom Braking on Straight Roads):
+      * Remove 0x4BA ptype=16 (v0=3,v1=11) -> xTurnInfo=7 destination stop trigger (proven to be an ADASIS
+        road zone attribute causing -1.70 m/s^2 phantom braking at 75 km/h 8km before arrival); default
+        PatchCanDestStopEnable = 0.
+      * Default PatchCanNonHighwayCurve = 0 (freeway/IC only), and when manually enabled on LinkClass=5
+        arterials, ignore gentle >55 km/h sweeps so straight multi-lane arterials never phantom-brake.
+  - FIX #2 (Ioniq 5 N Real Dashed Lane-Line Encoding 10/30 vs 15/35):
+      * Real Ioniq 5 N CAM_0x362 emits 10 (white dashed) / 30 (blue dashed) rather than 15 / 35; update
+        desire_helper.py & blink_tbt.py dashed-line admission to (10, 15, 30, 35) while keeping all solid
+        (11/12/14/31/34) and yellow (2x) lines 100% blocked.
+  - FEATURE #5 (OEM Cluster & HUD + Comma 4 Lane-Line Type Display):
+      * Add CAR.HYUNDAI_IONIQ_5_N to hyundaicanfd.py NON_DBC_CLUSTER_VALUE_CARS / DASHED_LANE_CARS and, under
+        PatchCanClusterDashedLine=1 (default 1), distinguish 10 (green dashed), 8 (white dashed), 2 (white solid),
+        and 4 (yellow/BSD orange solid) on both the OEM cluster and windshield HUD (CcncClusterDisplay=1).
+      * Render blue bus-lane markings (3x) in sky-blue in mici/onroad/model_renderer.py.
+  - FEATURE #6 (Clean Comma 4 mici HUD without wavy speed_bg):
+      * Gated by PatchCanCleanMiciHud=1 (default 1), remove images/speed_bg.png wavy background, align current/SET
+        speed + gear/gap/vNAVI into a clean bottom-left card, stack target/curve pills cleanly on the right
+        above DM FACE, reduce debug text shadow blur, and display a live [L / R] lane-type badge at top-right.
+  - Settings UI: Expand 5th tab "패치(실험)" to 4 subgroups / 21 live-tunable controls.
+
 v4 Upgrades (from Dec 3 real-world road-test log analysis + user requests 1 & 4):
   - SAFETY #1 (Right/Left Cut-in Fix):
       * Upgrade atc_gap.py from 5.0m fixed gap to speed-scaled min gap max(12m, v_ego * PatchCanSideSafeGapSec)
@@ -44,7 +66,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.03-ioniq5n-v4.1"
+PATCH_VERSION = "2026.12.04-ioniq5n-v4.2"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -58,6 +80,7 @@ PATCHED_REL_FILES = [
     "openpilot/common/params_keys.h",
     "openpilot/selfdrive/carrot_settings.json",
     "opendbc_repo/opendbc/car/hyundai/carstate.py",
+    "opendbc_repo/opendbc/car/hyundai/hyundaicanfd.py",
     "openpilot/selfdrive/carrot/carrot_serv.py",
     "openpilot/selfdrive/carrot/signal_road_policy.py",
     "openpilot/common/tbt_signal.py",
@@ -67,6 +90,8 @@ PATCHED_REL_FILES = [
     "openpilot/selfdrive/controls/lib/desire_helper.py",
     "tools/jetlink/blink_tbt.py",
     "tools/jetlink/blink_source.py",
+    "openpilot/selfdrive/ui/mici/onroad/hud_renderer.py",
+    "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",
 ]
 
 # ---------------------------------------------------------------------------
@@ -112,7 +137,7 @@ CAPNP_ADDITION = """  vehicleNaviTurnInfo @133 :Int8; # [IONIQ5N_CAN_ATC_NOO_PAT
   vehicleNaviLinkClass @142 :UInt8; # [IONIQ5N_V4] Fresh HDA_INFO_4A3 LinkClass (1=highway, 2=IC, 3=JC, 5=arterial)"""
 
 # ---------------------------------------------------------------------------
-# 3. params_keys.h additions (19 live-tunable PatchCan* parameters)
+# 3. params_keys.h additions (21 live-tunable PatchCan* parameters)
 # ---------------------------------------------------------------------------
 PARAMS_KEYS_ANCHOR = '    {"VehicleNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},'
 PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
@@ -120,7 +145,7 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanLeftAtcAutoLc", {PERSISTENT, BOOL, "1"}},
     {"PatchCanTurnMinAngle", {PERSISTENT, INT, "35"}},
     {"PatchCanArterialForkAngle", {PERSISTENT, INT, "28"}},
-    {"PatchCanDestStopEnable", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanDestStopEnable", {PERSISTENT, BOOL, "0"}},
     {"PatchCanHighwayNooEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanHwExitLcDist", {PERSISTENT, INT, "2000"}},
     {"PatchCanRamp4dcEnable", {PERSISTENT, BOOL, "1"}},
@@ -132,11 +157,13 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanOvertakeSpeedDiff", {PERSISTENT, INT, "15"}},
     {"PatchCanOvertakeBlockDist", {PERSISTENT, INT, "2000"}},
     {"PatchCanSideSafeGapSec", {PERSISTENT, INT, "9"}},
-    {"PatchCanNonHighwayCurve", {PERSISTENT, BOOL, "1"}},
-    {"PatchCanDistOffsetM", {PERSISTENT, INT, "0"}},"""
+    {"PatchCanNonHighwayCurve", {PERSISTENT, BOOL, "0"}},
+    {"PatchCanDistOffsetM", {PERSISTENT, INT, "0"}},
+    {"PatchCanClusterDashedLine", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanCleanMiciHud", {PERSISTENT, BOOL, "1"}},"""
 
 # ---------------------------------------------------------------------------
-# 4. carrot_settings.json: 5th Category "패치(실험)" (PATCH_EXP) + 19 items
+# 4. carrot_settings.json: 5th Category "패치(실험)" (PATCH_EXP) + 21 items
 # ---------------------------------------------------------------------------
 PATCH_MENU_CATEGORY = {
     "id": "PATCH_EXP",
@@ -216,13 +243,15 @@ PATCH_MENU_CATEGORY = {
             "groups": [
                 {
                     "id": "PATCH_CAN_CURVE_CORE",
-                    "ko": "차선변경 안전거리·국도 커브·거리 보정",
-                    "en": "Lane-Change Safe Gap & Distance Trim",
-                    "zh": "变道安全间距与距离微调",
+                    "ko": "차선변경 안전거리·클러스터 차선·콤마 UI 정돈",
+                    "en": "Safe Gap, Cluster Lanes & Comma HUD",
+                    "zh": "变道间距、仪表车道线与屏显整理",
                     "params": [
                         "PatchCanSideSafeGapSec",
                         "PatchCanNonHighwayCurve",
                         "PatchCanDistOffsetM",
+                        "PatchCanClusterDashedLine",
+                        "PatchCanCleanMiciHud",
                     ],
                 }
             ],
@@ -289,13 +318,13 @@ PATCH_SETTING_PARAMS = [
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanDestStopEnable",
-        "title": "순정 CAN 목적지 도착 안내 연동",
-        "descr": "0x4BA(ptype=16, v0=3, v1=11)의 목적지 잔여거리가 150m 이내로 진입하면 xTurnInfo=7(도착)로 연동하여 부드럽게 감속 준비를 합니다.",
-        "etitle": "Stock CAN Destination Arrival Link",
-        "edescr": "Emits xTurnInfo=7 when 0x4BA destination remaining distance drops within 150 m.",
-        "ctitle": "原车CAN目的地到达联动",
-        "cdescr": "当0x4BA目的地剩余距离小于150m时联动xTurnInfo=7准备减速。",
-        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+        "title": "순정 CAN 목적지 감속 (안전 비활성화)",
+        "descr": "0x4BA(ptype=16, v0=3, v1=11)가 목적지 잔여거리가 아닌 일반 도로 구간 속성임을 실주행 로그로 확인하여, 주행 중 직선 유령 급감속을 방지하기 위해 안전 비활성화되었습니다.",
+        "etitle": "Stock CAN Destination Stop (Safety Disabled)",
+        "edescr": "Disabled in v4.2 because 0x4BA ptype=16 (v0=3,v1=11) was proven to be a road zone attribute rather than destination distance.",
+        "ctitle": "原车CAN目的地减速(安全禁用)",
+        "cdescr": "已验证0x4BA ptype=16并非目的地距离，为避免直路误制动已安全禁用。",
+        "min": 0, "max": 1, "default": 0, "unit": 1, "control": "toggle",
     },
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
@@ -422,12 +451,12 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanNonHighwayCurve",
         "title": "국도·간선도로(LC5) 순정 커브 감속 허용",
-        "descr": "고속도로·IC(LinkClass 1,2)뿐 아니라 국도·간선도로(LinkClass=5)의 급커브에서도 0x4BA 순정 커브 선제 감속을 허용합니다.",
-        "etitle": "Allow Stock Curve Control on Arterial Roads (LC5)",
-        "edescr": "Extends stock navigation 0x4BA curvature slowdown to arterial roads (LinkClass=5).",
-        "ctitle": "允许国道/干线(LC5)原车弯道减速",
-        "cdescr": "开启后在国道/干线道路(LinkClass=5)急弯处也启用0x4BA原车弯道减速。",
-        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+        "descr": "기본 OFF(0)는 고속도로·IC(LinkClass 1,2)에서만 순정 커브 감속을 작동합니다. 켜면(1) 국도·간선(LinkClass=5)의 55km/h 이하 급커브에서만 제한적으로 동작하며 완만한 직선 오감속은 차단합니다.",
+        "etitle": "Allow Stock Curve Control on Arterial Sharp Curves (LC5)",
+        "edescr": "Default OFF matches highway/IC only; when enabled, limits LinkClass=5 curves to <=55 km/h to avoid arterial phantom braking.",
+        "ctitle": "允许国道急弯(LC5<=55km/h)原车减速",
+        "cdescr": "默认关闭(仅高速/匝道)；开启后仅对国道55km/h以下急弯生效。",
+        "min": 0, "max": 1, "default": 0, "unit": 1, "control": "toggle",
     },
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
@@ -439,6 +468,28 @@ PATCH_SETTING_PARAMS = [
         "ctitle": "原车CAN转向距离微调(m)",
         "cdescr": "微调0x4BF转向剩余距离。正值提前触发，负值延后触发。",
         "min": -30, "max": 30, "default": 0, "unit": 5, "display_unit": "distanceM",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanClusterDashedLine",
+        "title": "클러스터·HUD 차선 종류(점선·실선) 구분 표시",
+        "descr": "아이오닉 5 N 순정 클러스터 및 HUD(CcncClusterDisplay=1)에 백색·초록 점선(8/10), 백색 실선(2), 황색선·후측방 경고 주황 실선(4)을 구분해 표시합니다.",
+        "etitle": "Cluster & HUD Lane-Line Type Display",
+        "edescr": "Shows green/white dashed (10/8), white solid (2), and yellow/BSD orange (4) lanes on Ioniq 5 N ccNC cluster & HUD.",
+        "ctitle": "仪表与HUD车道线虚实区分显示",
+        "cdescr": "在Ioniq 5 N原车仪表与HUD区分显示虚线(8/10)、白实线(2)与黄线/盲区橙线(4)。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanCleanMiciHud",
+        "title": "콤마 4 화면 물결 무늬 제거 및 숫자·차선 정돈",
+        "descr": "콤마 4(mici) 주행 화면 하단 물결 무늬 배경을 제거하고 주행/설정속도·구간/커브 타깃·기어·간격·L/R 차선 종류 배지를 겹침 없이 깔끔하게 정렬합니다.",
+        "etitle": "Clean Comma 4 HUD & Lane-Type Badge",
+        "edescr": "Removes the wavy speed_bg overlay on Comma 4, aligns speed/target pills without overlap, and adds a compact L/R lane-type pill.",
+        "ctitle": "清理Comma 4波浪背景并对齐数字与车道标",
+        "cdescr": "移除Comma 4底部波浪底图，梳理车速与限速标签排版，并显示左右车道线类型标。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
     },
 ]
 
@@ -477,11 +528,11 @@ CARSTATE_INIT_ADD = """    self.navi_ramp_4dc = None  # [IONIQ5N_CAN_ATC_NOO_PAT
     self.patchCanCityTurnEnable = True
     self.patchCanTurnMinAngle = 35.0
     self.patchCanArterialForkAngle = 28.0
-    self.patchCanDestStopEnable = True
+    self.patchCanDestStopEnable = False
     self.patchCanHighwayNooEnable = True
     self.patchCanRamp4dcEnable = True
     self.patchCanNooArmDist = 600.0
-    self.patchCanNonHighwayCurve = True
+    self.patchCanNonHighwayCurve = False
     self.patchCanDistOffsetM = 0.0"""
 
 CARSTATE_CLEAR_ANCHOR = """  def _clear_vehicle_navi_curves(self):
@@ -553,11 +604,11 @@ CARSTATE_HELPER_METHODS = """  @staticmethod
     self.patchCanCityTurnEnable = bool(self._read_patch_int("PatchCanCityTurnEnable", 1))
     self.patchCanTurnMinAngle = float(max(25, min(60, self._read_patch_int("PatchCanTurnMinAngle", 35))))
     self.patchCanArterialForkAngle = float(max(15, min(45, self._read_patch_int("PatchCanArterialForkAngle", 28))))
-    self.patchCanDestStopEnable = bool(self._read_patch_int("PatchCanDestStopEnable", 1))
+    self.patchCanDestStopEnable = False  # [IONIQ5N_V42_NO_4BA_DEST_STOP] disabled for safety
     self.patchCanHighwayNooEnable = bool(self._read_patch_int("PatchCanHighwayNooEnable", 1))
     self.patchCanRamp4dcEnable = bool(self._read_patch_int("PatchCanRamp4dcEnable", 1))
     self.patchCanNooArmDist = float(max(300, min(1000, self._read_patch_int("PatchCanNooArmDist", 600))))
-    self.patchCanNonHighwayCurve = bool(self._read_patch_int("PatchCanNonHighwayCurve", 1))
+    self.patchCanNonHighwayCurve = bool(self._read_patch_int("PatchCanNonHighwayCurve", 0))
     self.patchCanDistOffsetM = float(max(-30, min(30, self._read_patch_int("PatchCanDistOffsetM", 0))))
 
   def _navi_fow_before(self, target):
@@ -671,18 +722,9 @@ CARSTATE_HELPER_METHODS = """  @staticmethod
           if curve is not None and curve["path_index"] == 9 and self.vehicleNaviCurvePathIndex == 8:
             self._add_vehicle_navi_curve(self.vehicleNaviRampCurves, curve, is_ramp=True)
 
-    # 2. 0x4BA ptype=16 destination distance (timestamp-gated)
-    if self.navi_proshort_094 is not None and self.navi_proshort_msg in cp.ts_nanos:
-      ts_4ba = self._vehicle_navi_message_timestamp(cp, self.navi_proshort_msg)
-      if ts_4ba > self.vehicleNaviExt4baTimestamp:
-        self.vehicleNaviExt4baTimestamp = ts_4ba
-        if ts_4ba > self.vehicleNaviRouteResetTimestamp and int(self.navi_proshort_094.get("PROSHORT_PROFILE_TYPE", 31)) == 16:
-          if int(self.navi_proshort_094.get("PROSHORT_VALUE_0", 0)) == 3 and int(self.navi_proshort_094.get("PROSHORT_VALUE_1", 0)) == 11:
-            off = int(self.navi_proshort_094.get("PROSHORT_OFFSET", 8191))
-            if 0 < off < 4000:
-              self.vehicleNaviDestTarget = self.totalDistance + off
-            elif off >= 4000:
-              self.vehicleNaviDestTarget = None
+    # 2. [IONIQ5N_V42_NO_4BA_DEST_STOP] 0x4BA ptype=16 (v0=3, v1=11) is an ADASIS zone attribute,
+    # NOT destination distance; disabled to eliminate mid-drive straight-road phantom braking.
+    self.vehicleNaviDestTarget = None
 
     # 3. 0x4B9 FOW/lane & segment speed limit (timestamp-gated)
     if self.navi_segment_4b9 is not None and self.vehicleNaviSegmentTimestamp > self.vehicleNaviExt4b9Timestamp:
@@ -722,8 +764,7 @@ CARSTATE_HELPER_METHODS = """  @staticmethod
     ret.vehicleNaviTurnNextInfo = -1
     ret.vehicleNaviTurnNextDistance = 0.0
     ret.vehicleNaviTurnNextLanes = 0
-    ret.vehicleNaviDestDistance = (max(0.0, self.vehicleNaviDestTarget - self.totalDistance)
-                                   if self.vehicleNaviDestTarget is not None else 0.0)
+    ret.vehicleNaviDestDistance = 0.0
     ret.vehicleNaviSegmentSpeedLimit = float(self.vehicleNaviSegmentSpeedLimit)
     if hasattr(ret, "vehicleNaviLinkClass"):
       ret.vehicleNaviLinkClass = int(link_class) if hda_fresh else 0
@@ -739,12 +780,16 @@ CARSTATE_HELPER_METHODS = """  @staticmethod
         t1 = self.vehicleNaviTurns[1]
         ret.vehicleNaviTurnNextInfo = int(t1["turn_info"])
         ret.vehicleNaviTurnNextDistance = float(max(0.0, t1["target"] - self.totalDistance - self.patchCanDistOffsetM))
-    elif self.patchCanDestStopEnable and self.vehicleNaviDestTarget is not None:
-      dd = self.vehicleNaviDestTarget - self.totalDistance - self.patchCanDistOffsetM
-      if 0.0 < dd <= 150.0:
-        ret.vehicleNaviTurnInfo = 7
-        ret.vehicleNaviTurnDistance = float(dd)
 """
+
+CARSTATE_LC5_SHARP_OLD = """    for curve, is_ramp in candidates_raw:
+      if curve["speed"] >= 250.0:
+        continue"""
+CARSTATE_LC5_SHARP_NEW = """    for curve, is_ramp in candidates_raw:  # [IONIQ5N_LC5_SHARP_CURVE_ONLY]
+      if curve["speed"] >= 250.0:
+        continue
+      if link_class == 5 and not is_ramp and curve["speed"] > 55.0:
+        continue"""
 
 CARSTATE_PARSER_ANCHOR = "    pt_parser = register_vehicle_gps(CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CAN.ECAN))"
 CARSTATE_PARSER_ADD = """    for _opt_navi_msg in (LEGACY_NAVI_RAMP_4DC_MSG, LEGACY_NAVI_RAMP_SEG_4C1_MSG):  # [IONIQ5N_OPT_PARSER]
@@ -1130,7 +1175,7 @@ DH_DASHED_CLEAR_NEW = """    _is_left_atc = self.atc_type in ('fork left', 'atc 
       not getattr(carstate, 'cruiseCancelState', False) and str(getattr(carstate, 'gearShifter', '')) == 'drive' and
       not getattr(carstate, 'steerFaultTemporary', True) and not getattr(carstate, 'steerFaultPermanent', True) and
       line_stamp > 0 and 0 <= atc_now - line_stamp < .35 and
-      side.lane_line_info_raw in (15, 35) and side.lane_change_available and
+      side.lane_line_info_raw in (10, 15, 30, 35) and side.lane_change_available and
       side.bsd_hold_counter == 0 and not side.side_object_detected and
       not _bsd_now and getattr(carstate, 'tbtRearInputsAvailable', False) and
       not _rear_blk and side_front_clear(radarState, _side_name, v_ego=v_ego, gap_sec=self.patchCanSideSafeGapSec, cs=carstate)
@@ -1146,7 +1191,7 @@ DH_SEAL_BYPASS_NEW = """              # [IONIQ5N_V4_NO_BYPASS] Never allow pure 
                 _tside = 'left' if self.tbt_lane_signal_dir == BLINKER_LEFT else 'right'
                 _trear = getattr(carstate, 'tbtLeftRearBlocked', True) if _tside == 'left' else getattr(carstate, 'tbtRightRearBlocked', True)
                 _tbsd = getattr(carstate, 'leftBlindspot', True) if _tside == 'left' else getattr(carstate, 'rightBlindspot', True)
-                if (side.lane_line_info_raw not in (15, 35) or _tbsd or _trear or
+                if (side.lane_line_info_raw not in (10, 15, 30, 35) or _tbsd or _trear or
                     side.bsd_hold_counter > 0 or side.side_object_detected or
                     not side_front_clear(radarState, _tside, v_ego=v_ego, gap_sec=self.patchCanSideSafeGapSec, cs=carstate)):
                   can_start = False"""
@@ -1155,7 +1200,7 @@ DH_SEAL_BYPASS_NEW = """              # [IONIQ5N_V4_NO_BYPASS] Never allow pure 
 # 13. tools/jetlink/blink_tbt.py (v4: Symmetric L+R TBT Blinker + Safe Highway Auto-Overtake!)
 # ---------------------------------------------------------------------------
 BLINK_TBT_FULL = '''"""TBT (Left & Right) + Safe Highway Auto-Overtake physical SPAS indicator controller."""
-# [IONIQ5N_V4_BLINK_TBT]
+# [IONIQ5N_V42_BLINK_TBT]
 import math
 from openpilot.common.atc_params import RIGHT_LANE_CHANGE_MAX_M
 from openpilot.selfdrive.controls.lib.desire_lib.constants import LANE_CHANGE_SPEED_MIN
@@ -1210,8 +1255,8 @@ def side_geometry_ok(cs, model, side):
       if not all(math.isfinite(model.roadEdges[0].y[i]) and
                  model.laneLines[1].y[i] - model.roadEdges[0].y[i] >= 2.5 for i in (0, 4, 8)):
         return False
-      # Strictly dashed white (15) or blue (35) — NEVER yellow center line (2x) or solid!
-      return cs.leftLaneLine in (15, 35)
+      # Strictly dashed white (10, 15) or blue (30, 35) — NEVER yellow center line (2x) or solid!
+      return cs.leftLaneLine in (10, 15, 30, 35)
     else:
       if getattr(cs, 'rightBlindspot', True) or getattr(cs, 'tbtRightRearBlocked', True):
         return False
@@ -1224,7 +1269,7 @@ def side_geometry_ok(cs, model, side):
       if not all(math.isfinite(model.roadEdges[1].y[i]) and
                  model.roadEdges[1].y[i] - model.laneLines[2].y[i] >= 2.5 for i in (0, 4, 8)):
         return False
-      return cs.rightLaneLine in (15, 35)
+      return cs.rightLaneLine in (10, 15, 30, 35)
   except (AttributeError, IndexError, TypeError, ValueError):
     return False
 
@@ -1608,7 +1653,570 @@ BS_LEASE_NEW = """                        'tbt_lane_request': (hold['id'] if kic
                           tbt_auto in (('lane', 'left'), ('lane', 'right')) and hold['source'] == 'lane' and hold['direction'] == tbt_auto[1] else None),  # [IONIQ5N_V4_LEASE_LR]"""
 
 # ---------------------------------------------------------------------------
-# 15. CarrotPilot Web UI "패치 pull" button + backend action
+# 15. hyundaicanfd.py (v4.2: Ioniq 5 N CCNC Cluster & HUD Dashed/Solid/Color Lane Display)
+# ---------------------------------------------------------------------------
+HCANFD_OS_ANCHOR = "import math"
+HCANFD_OS_ADD = "import os  # [IONIQ5N_V42_HCANFD_OS]"
+
+HCANFD_CARS_OLD = "NON_DBC_CLUSTER_VALUE_CARS = (CAR.HYUNDAI_IONIQ_5_PE, CAR.HYUNDAI_AZERA_7TH_GEN, CAR.KIA_EV4)"
+HCANFD_CARS_NEW = "NON_DBC_CLUSTER_VALUE_CARS = (CAR.HYUNDAI_IONIQ_5_PE, CAR.HYUNDAI_IONIQ_5_N, CAR.HYUNDAI_AZERA_7TH_GEN, CAR.KIA_EV4)  # [IONIQ5N_V42_CLUSTER_CARS]"
+
+HCANFD_PARAM_OLD = """  if not hasattr(create_ccnc_messages, '_lane_line_check') or frame % 100 == 0:
+    params = Params()
+    create_ccnc_messages._lane_line_check = params.get_int("LaneLineCheck")
+    # opt-in cluster display keys; 0 turns off only their own items (see the CcncClusterDisplay section above)
+    create_ccnc_messages._cluster_display = params.get_int("CcncClusterDisplay") > 0
+    create_ccnc_messages._traffic_background = params.get_int("CcncTrafficBackground") > 0
+  if not hasattr(create_ccnc_messages, '_camera_sync'):
+    create_ccnc_messages._camera_sync = CameraSync()
+  lane_line_check = create_ccnc_messages._lane_line_check
+  cluster_display = create_ccnc_messages._cluster_display"""
+
+HCANFD_PARAM_NEW = """  if not hasattr(create_ccnc_messages, '_lane_line_check') or frame % 100 == 0:  # [IONIQ5N_V42_CLUSTER_PARAM]
+    params = Params()
+    create_ccnc_messages._lane_line_check = params.get_int("LaneLineCheck")
+    # opt-in cluster display keys; 0 turns off only their own items (see the CcncClusterDisplay section above)
+    create_ccnc_messages._cluster_display = params.get_int("CcncClusterDisplay") > 0
+    create_ccnc_messages._traffic_background = params.get_int("CcncTrafficBackground") > 0
+    _cdl_raw = None
+    try:
+      _cdl_raw = params.get("PatchCanClusterDashedLine")
+    except Exception:
+      _cdl_raw = None
+    if _cdl_raw is None:
+      try:
+        if os.path.exists("/data/params/d/PatchCanClusterDashedLine"):
+          with open("/data/params/d/PatchCanClusterDashedLine", "r", encoding="utf-8") as _fh:
+            _cdl_raw = _fh.read()
+      except Exception:
+        _cdl_raw = None
+    if _cdl_raw is None:
+      create_ccnc_messages._cluster_dashed_line = True
+    elif isinstance(_cdl_raw, bool):
+      create_ccnc_messages._cluster_dashed_line = _cdl_raw
+    else:
+      _cdl_txt = _cdl_raw.decode("utf-8", errors="ignore").strip() if isinstance(_cdl_raw, (bytes, bytearray)) else str(_cdl_raw).strip()
+      create_ccnc_messages._cluster_dashed_line = _cdl_txt.lower() not in ("0", "false", "off", "no")
+  if not hasattr(create_ccnc_messages, '_camera_sync'):
+    create_ccnc_messages._camera_sync = CameraSync()
+  lane_line_check = create_ccnc_messages._lane_line_check
+  cluster_display = create_ccnc_messages._cluster_display
+  cluster_dashed_line = getattr(create_ccnc_messages, '_cluster_dashed_line', True)"""
+
+HCANFD_LANES_OLD = """          lane_color = 6 if md is not None and md.meta.laneChangeAvailableLeft else 2
+          if lane_line_check >= 1:
+            lane_line_warn_left = CS.out.leftLaneLine % 10 not in (0, 5)
+          else:
+            lane_line_warn_left = CS.out.leftLaneLine // 10 == 2
+          lane_color = 4 if lane_line_warn_left or CS.out.leftBlindspot else lane_color
+          if hud_control.leftLaneDepart:
+            values["LANELINE_LEFT"] = 4 if (frame // 50) % 2 == 0 else 1
+          elif stock_lane_lines is not None and stock_lane_lines[0] is not None and (lane_color == 2 or stock_lane_lines[0] == 4):
+            # Existing departure/BSD/boundary and availability colors win;
+            # stock orange also takes priority over the green availability cue.
+            values["LANELINE_LEFT"] = stock_lane_lines[0]
+          elif lane_display:
+            values["LANELINE_LEFT"] = _dashed_lane_line(lane_color, CS.out.leftLaneLine, car) if left_seen or lane_color == 4 else LANE_LINE_UNSEEN  # orange stays
+          else:
+            values["LANELINE_LEFT"] = lane_color if hud_control.leftLaneVisible else 0
+
+          lane_color = 6 if md is not None and md.meta.laneChangeAvailableRight else 2
+          if lane_line_check >= 1:
+            lane_line_warn_right = CS.out.rightLaneLine % 10 not in (0, 5)
+          else:
+            lane_line_warn_right = CS.out.rightLaneLine // 10 == 2
+          lane_color = 4 if lane_line_warn_right or CS.out.rightBlindspot else lane_color
+          if hud_control.rightLaneDepart:
+            values["LANELINE_RIGHT"] = 4 if (frame // 50) % 2 == 0 else 1
+          elif stock_lane_lines is not None and stock_lane_lines[1] is not None and (lane_color == 2 or stock_lane_lines[1] == 4):
+            values["LANELINE_RIGHT"] = stock_lane_lines[1]
+          elif lane_display:
+            values["LANELINE_RIGHT"] = _dashed_lane_line(lane_color, CS.out.rightLaneLine, car) if right_seen or lane_color == 4 else LANE_LINE_UNSEEN
+          else:
+            values["LANELINE_RIGHT"] = lane_color if hud_control.rightLaneVisible else 0"""
+
+HCANFD_LANES_NEW = """          _cluster_lane_car = car if (car != CAR.HYUNDAI_IONIQ_5_N or cluster_dashed_line) else None  # [IONIQ5N_V42_CLUSTER_LANES]
+          lane_color = 6 if md is not None and md.meta.laneChangeAvailableLeft else 2
+          if car == CAR.HYUNDAI_IONIQ_5_N and cluster_dashed_line and lane_line_check == 0:
+            if CS.out.leftLaneLine // 10 in (1, 3) and CS.out.leftLaneLine % 10 in (1, 4):
+              lane_color = 2
+          if lane_line_check >= 1:
+            lane_line_warn_left = CS.out.leftLaneLine % 10 not in (0, 5)
+          else:
+            lane_line_warn_left = CS.out.leftLaneLine // 10 == 2
+          lane_color = 4 if lane_line_warn_left or CS.out.leftBlindspot else lane_color
+          if hud_control.leftLaneDepart:
+            values["LANELINE_LEFT"] = 4 if (frame // 50) % 2 == 0 else 1
+          elif stock_lane_lines is not None and stock_lane_lines[0] is not None and (lane_color == 2 or stock_lane_lines[0] == 4):
+            # Existing departure/BSD/boundary and availability colors win;
+            # stock orange also takes priority over the green availability cue.
+            values["LANELINE_LEFT"] = stock_lane_lines[0]
+          elif lane_display:
+            values["LANELINE_LEFT"] = _dashed_lane_line(lane_color, CS.out.leftLaneLine, _cluster_lane_car) if left_seen or lane_color == 4 else LANE_LINE_UNSEEN  # orange stays
+          else:
+            values["LANELINE_LEFT"] = lane_color if hud_control.leftLaneVisible else 0
+
+          lane_color = 6 if md is not None and md.meta.laneChangeAvailableRight else 2
+          if car == CAR.HYUNDAI_IONIQ_5_N and cluster_dashed_line and lane_line_check == 0:
+            if CS.out.rightLaneLine // 10 in (1, 3) and CS.out.rightLaneLine % 10 in (1, 4):
+              lane_color = 2
+          if lane_line_check >= 1:
+            lane_line_warn_right = CS.out.rightLaneLine % 10 not in (0, 5)
+          else:
+            lane_line_warn_right = CS.out.rightLaneLine // 10 == 2
+          lane_color = 4 if lane_line_warn_right or CS.out.rightBlindspot else lane_color
+          if hud_control.rightLaneDepart:
+            values["LANELINE_RIGHT"] = 4 if (frame // 50) % 2 == 0 else 1
+          elif stock_lane_lines is not None and stock_lane_lines[1] is not None and (lane_color == 2 or stock_lane_lines[1] == 4):
+            values["LANELINE_RIGHT"] = stock_lane_lines[1]
+          elif lane_display:
+            values["LANELINE_RIGHT"] = _dashed_lane_line(lane_color, CS.out.rightLaneLine, _cluster_lane_car) if right_seen or lane_color == 4 else LANE_LINE_UNSEEN
+          else:
+            values["LANELINE_RIGHT"] = lane_color if hud_control.rightLaneVisible else 0"""
+
+# ---------------------------------------------------------------------------
+# 16. mici/onroad/model_renderer.py (v4.2: Blue bus lane 3x color differentiation)
+# ---------------------------------------------------------------------------
+MMODEL_LANE_COLOR_OLD = "        color = rl.Color(218, 202, 37, 220) if code >= 20 else rl.Color(255, 255, 255, 220)"
+MMODEL_LANE_COLOR_NEW = "        color = rl.Color(64, 175, 255, 225) if code >= 30 else rl.Color(218, 202, 37, 220) if code >= 20 else rl.Color(255, 255, 255, 220)  # [IONIQ5N_V42_LANE_COLOR]"
+
+# ---------------------------------------------------------------------------
+# 17. mici/onroad/hud_renderer.py (v4.2: Remove wavy speed_bg, align numbers, add L/R lane-type pill)
+# ---------------------------------------------------------------------------
+MHUD_OS_ANCHOR = "import json"
+MHUD_OS_ADD = "import os  # [IONIQ5N_V42_MHUD_OS]"
+
+MHUD_INIT_ANCHOR = "    self._cruise_speed_animation_time = -1"
+MHUD_INIT_ADD = """    self._patch_clean_mici_hud = True  # [IONIQ5N_V42_CLEAN_HUD_INIT]
+    self._patch_hud_param_next_t = 0.0
+    self._patch_left_lane_line = -1
+    self._patch_right_lane_line = -1
+    self._patch_params = Params()"""
+
+MHUD_UPDATE_OLD = """  def _update_state(self) -> None:
+    \"\"\"Update HUD state based on car state and controls state.\"\"\"
+    # Expiry/colour changes are evaluated on every UI frame, including reuse.
+    self._traffic_light_info = self._get_traffic_light_info()
+    self._wheel_alpha_filter.update(255 * 0.95)
+    self._wheel_y_filter.update(0)
+    sm = ui_state.sm
+    if sm.recv_frame["carState"] < ui_state.started_frame:
+      self.is_cruise_set = False
+      self.set_speed = SET_SPEED_NA
+      self.speed = 0.0
+      return
+
+    controls_state = sm['controlsState']
+    car_state = sm['carState']"""
+
+MHUD_UPDATE_NEW = """  def _read_patch_clean_hud(self) -> bool:
+    raw = None
+    for getter in (getattr(ui_state, "params", None), getattr(self, "_patch_params", None)):
+      if getter is not None:
+        try:
+          raw = getter.get("PatchCanCleanMiciHud")
+        except Exception:
+          raw = None
+        if raw is not None:
+          break
+    if raw is None:
+      try:
+        p = "/data/params/d/PatchCanCleanMiciHud"
+        if os.path.exists(p):
+          with open(p, "r", encoding="utf-8") as fh:
+            raw = fh.read()
+      except Exception:
+        raw = None
+    if raw is None:
+      return True
+    if isinstance(raw, bool):
+      return raw
+    txt = raw.decode("utf-8", errors="ignore").strip() if isinstance(raw, (bytes, bytearray)) else str(raw).strip()
+    return txt.lower() not in ("0", "false", "off", "no")
+
+  def _update_state(self) -> None:
+    '''Update HUD state based on car state and controls state.'''
+    _now_hud = time.monotonic()  # [IONIQ5N_V42_HUD_UPDATE]
+    if _now_hud >= getattr(self, "_patch_hud_param_next_t", 0.0):
+      self._patch_hud_param_next_t = _now_hud + 1.5
+      self._patch_clean_mici_hud = self._read_patch_clean_hud()
+    # Expiry/colour changes are evaluated on every UI frame, including reuse.
+    self._traffic_light_info = self._get_traffic_light_info()
+    self._wheel_alpha_filter.update(255 * 0.95)
+    self._wheel_y_filter.update(0)
+    sm = ui_state.sm
+    if sm.recv_frame["carState"] < ui_state.started_frame:
+      self.is_cruise_set = False
+      self.set_speed = SET_SPEED_NA
+      self.speed = 0.0
+      self._patch_left_lane_line = -1
+      self._patch_right_lane_line = -1
+      return
+
+    controls_state = sm['controlsState']
+    car_state = sm['carState']
+    self._patch_left_lane_line = int(getattr(car_state, "leftLaneLine", -1))
+    self._patch_right_lane_line = int(getattr(car_state, "rightLaneLine", -1))"""
+
+MHUD_RENDER_KEY_OLD = "    key = (state.key if state else None, self._traffic_light_info, self._can_draw_top_icons, self._show_wheel_critical)"
+MHUD_RENDER_KEY_NEW = """    key = (
+      state.key if state else None, self._traffic_light_info, self._can_draw_top_icons, self._show_wheel_critical,
+      self._patch_clean_mici_hud,
+      self._patch_left_lane_line if self._patch_clean_mici_hud else -1,
+      self._patch_right_lane_line if self._patch_clean_mici_hud else -1,
+      int(round(self.speed)) if self._patch_clean_mici_hud else -1,
+    )  # [IONIQ5N_V42_HUD_KEY]"""
+
+MHUD_ANIM_OLD = """    panel_x = rect.x + 10.0
+    panel_y = rect.y + rect.height - self._txt_speed_bg.height - 10.0
+    start_x = rect.x + rect.width * 0.5
+    start_y = rect.y + rect.height * 0.45
+    target_x = panel_x + self._txt_speed_bg.width * 0.76
+    target_y = panel_y + self._txt_speed_bg.height * 0.33"""
+
+MHUD_ANIM_NEW = """    start_x = rect.x + rect.width * 0.5  # [IONIQ5N_V42_CLEAN_ANIM]
+    start_y = rect.y + rect.height * 0.45
+    if getattr(self, "_patch_clean_mici_hud", False):
+      target_x = rect.x + 158.0
+      target_y = rect.y + rect.height - 82.0
+    else:
+      panel_x = rect.x + 10.0
+      panel_y = rect.y + rect.height - self._txt_speed_bg.height - 10.0
+      target_x = panel_x + self._txt_speed_bg.width * 0.76
+      target_y = panel_y + self._txt_speed_bg.height * 0.33"""
+
+MHUD_WHEEL_RESERVE_OLD = """    # Reserve the right status column (128px link badge plus an 8px gap).
+    self._draw_wheel_side_info(wheel_txt, pos_x, pos_y, info_right=rect.x + rect.width - 24 - 128 - 8)"""
+
+MHUD_WHEEL_RESERVE_NEW = """    # Reserve space for right-side status pill without squeezing debug text unnecessarily.  # [IONIQ5N_V42_WHEEL_RESERVE]
+    _reserve = (156 if self._egpu_badge_visible() else 128) if getattr(self, "_patch_clean_mici_hud", False) else (24 + 128 + 8)
+    self._draw_wheel_side_info(wheel_txt, pos_x, pos_y, info_right=rect.x + rect.width - _reserve)"""
+
+MHUD_SIDE_INFO_OLD = """  def _draw_wheel_side_info(self, wheel_txt, pos_x: int, pos_y: int, info_right=None) -> None:
+    now = datetime.now()"""
+
+MHUD_SIDE_INFO_NEW = """  @staticmethod
+  def _egpu_badge_visible() -> bool:
+    return bool(
+      getattr(ui_state, 'jetlink_badge', None) or getattr(ui_state, 'usbgpu_delivery_badge', None) or
+      getattr(ui_state, 'usbgpu_present', False) or getattr(ui_state, 'usbgpu_active', False) or
+      getattr(ui_state, 'usbgpu_loading', False) or getattr(ui_state, 'usbgpu_startup_failed', False)
+    )
+
+  def _draw_wheel_side_info_clean(self, wheel_txt, pos_x: int, pos_y: int, info_right=None) -> None:
+    now = datetime.now()
+    try:
+      show_date_time = int(ui_state.show_date_time)
+    except Exception:
+      show_date_time = 1
+    try:
+      show_debug_ui = int(ui_state.show_debug_ui)
+    except Exception:
+      show_debug_ui = 0
+
+    time_x = pos_x + wheel_txt.width / 2 + 12
+    time_block_right = time_x
+    if show_date_time != 0:
+      weekdays_ko = ["일", "월", "화", "수", "목", "금", "토"]
+      weekday = weekdays_ko[(now.weekday() + 1) % 7]
+      time_text = now.strftime("%H:%M")
+      date_text = now.strftime(f"%m-%d({weekday})")
+      if show_date_time == 1:
+        t_font = int(wheel_txt.height * 0.96)
+        d_font = max(18, int(t_font * 0.54))
+        t_size = measure_text_cached(self._font_display, time_text, t_font)
+        d_size = measure_text_cached(self._font_display, date_text, d_font)
+        block_w = max(t_size.x, d_size.x)
+        base_y = pos_y - (t_size.y + 2 + d_size.y) / 2
+        draw_text_ui_style(time_text, time_x + (block_w - t_size.x) / 2, base_y, t_font,
+                           rl.Color(255, 255, 255, 235), font=self._font_display,
+                           border_width=1.0, shadow_offset=1.5, align="left_top", y_offset=0.0)
+        draw_text_ui_style(date_text, time_x + (block_w - d_size.x) / 2, base_y + t_size.y + 2, d_font,
+                           rl.Color(255, 255, 255, 220), font=self._font_display,
+                           border_width=1.0, shadow_offset=1.5, align="left_top", y_offset=0.0)
+        time_block_right = time_x + block_w
+      elif show_date_time == 2:
+        t_font = int(wheel_txt.height * 1.0)
+        t_size = measure_text_cached(self._font_display, time_text, t_font)
+        draw_text_ui_style(time_text, time_x, pos_y - t_size.y / 2, t_font,
+                           rl.Color(255, 255, 255, 235), font=self._font_display,
+                           border_width=1.0, shadow_offset=1.5, align="left_top", y_offset=0.0)
+        time_block_right = time_x + t_size.x
+      elif show_date_time == 3:
+        d_font = int(wheel_txt.height * 0.56)
+        d_size = measure_text_cached(self._font_display, date_text, d_font)
+        draw_text_ui_style(date_text, time_x, pos_y - 5 - d_size.y / 2, d_font,
+                           rl.Color(255, 255, 255, 225), font=self._font_display,
+                           border_width=1.0, shadow_offset=1.5, align="left_top", y_offset=0.0)
+        time_block_right = time_x + d_size.x
+
+    traffic_x = int(time_block_right + 10)
+    if self._draw_traffic_light_info(traffic_x, int(pos_y)):
+      return
+    if show_debug_ui == 0:
+      return
+
+    info_x = time_block_right + 10
+    available = (info_right - info_x) if info_right is not None else 120
+    if available < 42:
+      return
+
+    try:
+      ds = ui_state.sm['deviceState']
+      temps = getattr(ds, 'cpuTempC', None)
+      cpu_val = f"{sum(float(t) for t in temps) / len(temps):.0f}°C" if temps and len(temps) > 0 else "--°C"
+    except Exception:
+      cpu_val = "--°C"
+    try:
+      sr_val = f"SR {float(ui_state.sm['liveParameters'].steerRatio):.1f}"
+    except Exception:
+      sr_val = "SR --"
+
+    side_font = 16
+    while side_font > 13 and max(measure_text_cached(self._font_display, cpu_val, side_font).x,
+                                  measure_text_cached(self._font_display, sr_val, side_font).x) > available:
+      side_font -= 1
+
+    c_sz = measure_text_cached(self._font_display, cpu_val, side_font)
+    s_sz = measure_text_cached(self._font_display, sr_val, side_font)
+    gap = 2
+    base_y = (pos_y - 5) - (c_sz.y + gap + s_sz.y) / 2
+    draw_text_ui_style(cpu_val, info_x, base_y, side_font, rl.Color(220, 230, 240, 220),
+                       font=self._font_display, border_width=1.0, shadow_offset=1.5, align="left_top", y_offset=0.0)
+    draw_text_ui_style(sr_val, info_x, base_y + c_sz.y + gap, side_font, rl.Color(220, 230, 240, 220),
+                       font=self._font_display, border_width=1.0, shadow_offset=1.5, align="left_top", y_offset=0.0)
+
+  @staticmethod
+  def _lane_visual_style(code: int, avail: bool):
+    if code < 10:
+      return rl.Color(150, 158, 168, 210), False, False, "-"
+    col_k = code // 10
+    typ_k = code % 10
+    is_dashed = typ_k in (0, 5)
+    is_double = typ_k in (4, 5)
+    if col_k == 2:
+      color = rl.Color(255, 205, 45, 245)
+    elif col_k == 3:
+      color = rl.Color(70, 180, 255, 245)
+    elif is_dashed and avail:
+      color = rl.Color(0, 255, 95, 245)
+    else:
+      color = rl.Color(245, 248, 252, 245)
+    tag = "점" if is_dashed else ("이" if is_double else "실")
+    return color, is_dashed, is_double, tag
+
+  def _draw_mini_lane_type_badge(self, rect: rl.Rectangle) -> None:
+    bw, bh = 104, 30
+    bx = int(rect.x + rect.width - bw - 18)
+    by = int(rect.y + 10)
+    badge = rl.Rectangle(bx, by, bw, bh)
+    rl.draw_rectangle_rounded(badge, 0.35, 8, rl.Color(8, 12, 18, 170))
+    rl.draw_rectangle_rounded_lines_ex(badge, 0.35, 8, 1.5, rl.Color(95, 112, 132, 185))
+    rl.draw_line_ex(rl.Vector2(bx + bw * 0.5, by + 6), rl.Vector2(bx + bw * 0.5, by + bh - 6),
+                    1.0, rl.Color(95, 112, 132, 150))
+
+    avail_l = avail_r = False
+    try:
+      if ui_state.started and ui_state.sm.valid['modelV2']:
+        _meta = ui_state.sm['modelV2'].meta
+        avail_l = bool(getattr(_meta, "laneChangeAvailableLeft", False))
+        avail_r = bool(getattr(_meta, "laneChangeAvailableRight", False))
+    except Exception:
+      pass
+
+    for side_lbl, code, avail, sx in (
+      ("L", self._patch_left_lane_line, avail_l, bx + 6),
+      ("R", self._patch_right_lane_line, avail_r, bx + 56),
+    ):
+      draw_text_ui_style(side_lbl, sx, by + 7, 14, rl.Color(175, 185, 198, 230),
+                         font=self._font_display, border_width=0.0, shadow_offset=1.0, align="left_top", y_offset=0.0)
+      color, is_dashed, is_double, tag = self._lane_visual_style(code, avail)
+      gx = sx + 14
+      gy0 = by + 6
+      gy1 = by + bh - 6
+      if tag != "-":
+        offsets = (0, 4) if is_double else (0,)
+        for dx in offsets:
+          lx = gx + dx
+          if is_dashed:
+            for seg_y in (gy0, gy0 + 7, gy0 + 14):
+              rl.draw_line_ex(rl.Vector2(lx, seg_y), rl.Vector2(lx, seg_y + 4), 2.5, color)
+          else:
+            rl.draw_line_ex(rl.Vector2(lx, gy0), rl.Vector2(lx, gy1), 2.5, color)
+      tx = gx + (11 if is_double else 8)
+      draw_text_ui_style(tag, tx, by + 7, 14, color,
+                         font=self._font_display, border_width=0.0, shadow_offset=1.0, align="left_top", y_offset=0.0)
+
+  def _draw_wheel_side_info(self, wheel_txt, pos_x: int, pos_y: int, info_right=None) -> None:
+    if getattr(self, "_patch_clean_mici_hud", False):  # [IONIQ5N_V42_CLEAN_WHEEL_SIDE]
+      self._draw_wheel_side_info_clean(wheel_txt, pos_x, pos_y, info_right=info_right)
+      return
+    now = datetime.now()"""
+
+MHUD_SET_SPEED_OLD = """  def _draw_set_speed(self, rect: rl.Rectangle) -> None:
+    \"\"\"
+    Bottom-left speed panel (like your 3rd image)
+    - Background: images/speed_bg.png
+    - Overlays: current speed, set speed, traffic light, cruise gap (1~4), gear (D/P/R/N)
+    \"\"\"
+    ov = self._set_speed_override.compute(ui_state.sm, float(self.set_speed))"""
+
+MHUD_SET_SPEED_NEW = """  def _draw_set_speed_clean(self, rect: rl.Rectangle) -> None:
+    ov = self._set_speed_override.compute(ui_state.sm, float(self.set_speed))
+
+    if ui_state.started and not self._egpu_badge_visible():
+      self._draw_mini_lane_type_badge(rect)
+
+    card_w, card_h = 186, 122
+    card_x = int(rect.x + 10)
+    card_y = int(rect.y + rect.height - card_h - 10)
+    card = rl.Rectangle(card_x, card_y, card_w, card_h)
+    rl.draw_rectangle_rounded(card, 0.22, 8, rl.Color(8, 12, 18, 145))
+    rl.draw_rectangle_rounded_lines_ex(card, 0.22, 8, 1.0, rl.Color(255, 255, 255, 38))
+
+    try:
+      mode_text, mode_color = self._get_driving_mode_text_and_color()
+    except Exception:
+      mode_text, mode_color = "", rl.Color(255, 255, 255, 200)
+    if self._debug_speed_panel:
+      mode_text, mode_color = "safe", rl.Color(0, 255, 0, 230)
+    if mode_text:
+      draw_text_ui_style(mode_text, card_x + 10, card_y + 6, 18, mode_color,
+                         font=self._font_display, border_width=1.0, shadow_offset=1.5, align="left_top", y_offset=0.0)
+
+    cur_speed_int = 123 if self._debug_speed_panel else int(round(self.speed))
+    cur_text = str(cur_speed_int)
+    cur_font = 56 if cur_speed_int >= 100 else 64
+    draw_text_ui_style(cur_text, card_x + 10, card_y + 24, cur_font, rl.WHITE,
+                       font=self._font_display, border_width=1.5, shadow_offset=2.0, align="left_top", y_offset=0.0)
+
+    show_set = self._engaged and self.is_cruise_set
+    if self._debug_speed_panel:
+      set_text = "123"
+      show_set = True
+    elif show_set:
+      set_speed = self.set_speed * (1.0 if ui_state.is_metric else KM_TO_MILE)
+      set_text = str(int(round(set_speed)))
+    else:
+      set_text = "--"
+
+    set_cx = card_x + 150
+    set_color = rl.Color(0, 255, 90, 240) if show_set else rl.Color(160, 170, 180, 200)
+    draw_text_ui_style("SET", set_cx, card_y + 18, 14, rl.Color(175, 190, 205, 220),
+                       font=self._font_display, border_width=0.5, shadow_offset=1.0, align="center_top", y_offset=0.0)
+    set_font = 30 if len(set_text) >= 3 else 34
+    draw_text_ui_style(set_text, set_cx, card_y + 38, set_font, set_color,
+                       font=self._font_display, border_width=1.0, shadow_offset=2.0, align="center_top", y_offset=0.0)
+
+    strip_y = card_y + card_h - 30
+    gear = self._get_gear_text()
+    gear_rect = rl.Rectangle(card_x + 8, strip_y, 28, 24)
+    rl.draw_rectangle_rounded(gear_rect, 0.25, 6, rl.Color(0, 0, 0, 150))
+    rl.draw_rectangle_rounded_lines_ex(gear_rect, 0.25, 6, 2.0, rl.Color(0, 235, 80, 230))
+    g_sz = measure_text_cached(self._font_display, gear, 19)
+    rl.draw_text_ex(self._font_display, gear,
+                    rl.Vector2(gear_rect.x + (gear_rect.width - g_sz.x) * 0.5, gear_rect.y + (gear_rect.height - g_sz.y) * 0.5),
+                    19, 0, rl.WHITE)
+
+    gap = self._get_cruise_gap()
+    gap_rect = rl.Rectangle(card_x + 41, strip_y, 40, 24)
+    rl.draw_rectangle_rounded(gap_rect, 0.25, 6, rl.Color(0, 0, 0, 150))
+    rl.draw_rectangle_rounded_lines_ex(gap_rect, 0.25, 6, 1.5, rl.Color(130, 210, 255, 210))
+    draw_text_ui_style(f"G{gap}", gap_rect.x + gap_rect.width * 0.5, gap_rect.y + gap_rect.height * 0.5, 16,
+                       rl.WHITE, font=self._font_display, border_width=0.5, shadow_offset=1.0, align="center", y_offset=0.0)
+
+    try:
+      carrot_man = ui_state.sm['carrotMan']
+      vehicle_navi_available = bool(getattr(carrot_man, "vehicleNaviAvailable", False))
+      remote_str = getattr(carrot_man, "remote", "")
+      curve_speed = float(getattr(carrot_man, "vehicleNaviCurveCurrentSpeed", 0.0))
+      curve_is_ramp = bool(getattr(carrot_man, "vehicleNaviCurveIsRamp", False))
+      junction_badge = format_vehicle_navi_junction(
+        int(getattr(carrot_man, "vehicleNaviJunctionType", 0) or 0),
+        int(getattr(carrot_man, "vehicleNaviJunctionSide", 0) or 0),
+        float(getattr(carrot_man, "vehicleNaviJunctionDistance", 0) or 0),
+      )
+    except Exception:
+      vehicle_navi_available = False
+      remote_str = ""
+      curve_speed = 0.0
+      curve_is_ramp = False
+      junction_badge = ""
+
+    try:
+      carrot_navi_connected = bool(
+        ui_state.sm.alive['carrotNavi'] and ui_state.sm.valid['carrotNavi']
+        and getattr(ui_state.sm['carrotNavi'], "connected", False)
+      )
+    except Exception:
+      carrot_navi_connected = False
+
+    navi_status = navigation_status_presentation(
+      vehicle_navi_available, external_navigation_connected(remote_str, carrot_navi_connected)
+    )
+    if navi_status is not None:
+      navi_label, navi_mode = navi_status
+      navi_color = rl.Color(199, 125, 255, 235) if navi_mode == 3 else rl.Color(244, 172, 54, 235)
+      draw_text_ui_style(navi_label, card_x + 88, strip_y + 3, 17, navi_color,
+                         font=self._font_display, border_width=0.5, shadow_offset=1.5, align="left_top", y_offset=0.0)
+
+    navi_lavender = rl.Color(199, 125, 255, 235)
+    if junction_badge:
+      draw_text_ui_style(junction_badge, card_x + card_w + 8, strip_y + 3, 17, navi_lavender,
+                         font=self._font_display, border_width=1.0, shadow_offset=1.5, align="left_top", y_offset=0.0)
+
+    # Right-side vertical target speed pills (cleanly between top badge and DM FACE, leaving center road free)
+    pill_w, pill_h = 104, 34
+    pill_x = int(rect.x + rect.width - (198 if getattr(ui_state, "share_data", False) else 118))
+    pill_y = int(rect.y + 46)
+    _label_ko = {
+      "section": "구간", "cam": "단속", "bump": "방지턱", "curve": "커브",
+      "ramp": "램프", "school": "스쿨", "turn": "회전", "vturn": "회전",
+      "eco": "ECO", "gas": "가속", "model": "모델", "apply": "목표",
+    }
+
+    if ov.active or self._debug_speed_panel:
+      if self._debug_speed_panel:
+        ov_text, ov_lbl, ov_col = "111", "회전", rl.Color(255, 165, 0, 235)
+      else:
+        ov_spd = ov.speed_kph * (1.0 if ui_state.is_metric else KM_TO_MILE)
+        ov_text = str(int(round(ov_spd)))
+        ov_lbl = _label_ko.get(ov.label.lower(), ov.label[:4])
+        ov_col = {
+          1: rl.Color(0, 255, 90, 235),
+          2: rl.Color(255, 165, 0, 235),
+          3: rl.Color(199, 125, 255, 235),
+          4: rl.Color(244, 172, 54, 235),
+        }.get(ov.speed_color_mode, rl.Color(0, 255, 90, 235))
+      pill = rl.Rectangle(pill_x, pill_y, pill_w, pill_h)
+      rl.draw_rectangle_rounded(pill, 0.3, 8, rl.Color(10, 14, 22, 165))
+      rl.draw_rectangle_rounded_lines_ex(pill, 0.3, 8, 1.5, ov_col)
+      draw_text_ui_style(ov_lbl, pill_x + 8, pill_y + 9, 15, ov_col,
+                         font=self._font_display, border_width=0.0, shadow_offset=1.0, align="left_top", y_offset=0.0)
+      draw_text_ui_style(ov_text, pill_x + pill_w - 8, pill_y + 4, 25, ov_col,
+                         font=self._font_display, border_width=0.5, shadow_offset=1.5, align="right_top", y_offset=0.0)
+      pill_y += 40
+
+    if 0.0 < curve_speed < 250.0:
+      disp_curve = curve_speed * (1.0 if ui_state.is_metric else KM_TO_MILE)
+      curve_text = str(int(round(disp_curve)))
+      curve_lbl = "램프" if curve_is_ramp else "커브"
+      pill = rl.Rectangle(pill_x, pill_y, pill_w, pill_h)
+      rl.draw_rectangle_rounded(pill, 0.3, 8, rl.Color(10, 14, 22, 165))
+      rl.draw_rectangle_rounded_lines_ex(pill, 0.3, 8, 1.5, navi_lavender)
+      draw_text_ui_style(curve_lbl, pill_x + 8, pill_y + 9, 15, navi_lavender,
+                         font=self._font_display, border_width=0.0, shadow_offset=1.0, align="left_top", y_offset=0.0)
+      draw_text_ui_style(curve_text, pill_x + pill_w - 8, pill_y + 4, 25, navi_lavender,
+                         font=self._font_display, border_width=0.5, shadow_offset=1.5, align="right_top", y_offset=0.0)
+
+  def _draw_set_speed(self, rect: rl.Rectangle) -> None:
+    if getattr(self, "_patch_clean_mici_hud", False):  # [IONIQ5N_V42_CLEAN_SET_SPEED]
+      self._draw_set_speed_clean(rect)
+      return
+    ov = self._set_speed_override.compute(ui_state.sm, float(self.set_speed))"""
+
+# ---------------------------------------------------------------------------
+# 18. CarrotPilot Web UI "패치 pull" button + backend action
 # ---------------------------------------------------------------------------
 ACTIONS_ANCHOR = '  "git_pull",'
 ACTIONS_ADD = '  "patch_git_pull",  # [IONIQ5N_CAN_ATC_NOO_PATCH]'
@@ -1870,11 +2478,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             ),
             (
                 repo / "openpilot/common/params_keys.h",
-                [("params_keys:PatchCan*(19)", lambda t: insert_after(t, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanAutoOvertakeEnable"'))],
+                [("params_keys:PatchCan*(21)", lambda t: insert_after(t, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanCleanMiciHud"'))],
             ),
             (
                 repo / "openpilot/selfdrive/carrot_settings.json",
-                [("settings_json:PATCH_EXP(19)", patch_carrot_settings_json)],
+                [("settings_json:PATCH_EXP(21)", patch_carrot_settings_json)],
             ),
             (
                 repo / "opendbc_repo/opendbc/car/hyundai/carstate.py",
@@ -1893,7 +2501,17 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("carstate:call", lambda t: insert_before(t, CARSTATE_CALL_ANCHOR, CARSTATE_CALL_ADD, "_consume_ioniq5n_navi_extensions(cp, link_class)")),
                     ("carstate:curve_gate", lambda t: replace_once(t, CARSTATE_CURVE_GATE_OLD, CARSTATE_CURVE_GATE_NEW, "[IONIQ5N_CURVE_GATE]")),
                     ("carstate:ramp_arm", lambda t: replace_once(t, CARSTATE_RAMP_ARM_OLD, CARSTATE_RAMP_ARM_NEW, "[IONIQ5N_RAMP_ARM]")),
+                    ("carstate:lc5_sharp_only", lambda t: replace_once(t, CARSTATE_LC5_SHARP_OLD, CARSTATE_LC5_SHARP_NEW, "[IONIQ5N_LC5_SHARP_CURVE_ONLY]")),
                     ("carstate:rear_15m_lr", lambda t: replace_once(t, CARSTATE_TBT_REAR_OLD, CARSTATE_TBT_REAR_NEW, "[IONIQ5N_V4_REAR_15M]")),
+                ],
+            ),
+            (
+                repo / "opendbc_repo/opendbc/car/hyundai/hyundaicanfd.py",
+                [
+                    ("hyundaicanfd:import_os", lambda t: insert_after(t, HCANFD_OS_ANCHOR, HCANFD_OS_ADD, "[IONIQ5N_V42_HCANFD_OS]")),
+                    ("hyundaicanfd:cluster_cars", lambda t: replace_once(t, HCANFD_CARS_OLD, HCANFD_CARS_NEW, "[IONIQ5N_V42_CLUSTER_CARS]")),
+                    ("hyundaicanfd:cluster_param", lambda t: replace_once(t, HCANFD_PARAM_OLD, HCANFD_PARAM_NEW, "[IONIQ5N_V42_CLUSTER_PARAM]")),
+                    ("hyundaicanfd:cluster_lanes", lambda t: replace_once(t, HCANFD_LANES_OLD, HCANFD_LANES_NEW, "[IONIQ5N_V42_CLUSTER_LANES]")),
                 ],
             ),
             (
@@ -1947,7 +2565,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             ),
             (
                 repo / "tools/jetlink/blink_tbt.py",
-                [("blink_tbt:lr+overtake", lambda t: replace_whole(t, BLINK_TBT_FULL, "[IONIQ5N_V4_BLINK_TBT]"))],
+                [("blink_tbt:lr+overtake", lambda t: replace_whole(t, BLINK_TBT_FULL, "[IONIQ5N_V42_BLINK_TBT]"))],
             ),
             (
                 repo / "tools/jetlink/blink_source.py",
@@ -1956,6 +2574,23 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("blink_src:init", lambda t: replace_once(t, BS_INIT_OLD, BS_INIT_NEW, "[IONIQ5N_V4_BS_INIT]")),
                     ("blink_src:update", lambda t: replace_once(t, BS_UPDATE_OLD, BS_UPDATE_NEW, "[IONIQ5N_V4_BS_UPD]")),
                     ("blink_src:lease_lr", lambda t: replace_once(t, BS_LEASE_OLD, BS_LEASE_NEW, "[IONIQ5N_V4_LEASE_LR]")),
+                ],
+            ),
+            (
+                repo / "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",
+                [("mici_model:lane_colors", lambda t: replace_once(t, MMODEL_LANE_COLOR_OLD, MMODEL_LANE_COLOR_NEW, "[IONIQ5N_V42_LANE_COLOR]"))],
+            ),
+            (
+                repo / "openpilot/selfdrive/ui/mici/onroad/hud_renderer.py",
+                [
+                    ("mici_hud:import_os", lambda t: insert_after(t, MHUD_OS_ANCHOR, MHUD_OS_ADD, "[IONIQ5N_V42_MHUD_OS]")),
+                    ("mici_hud:init", lambda t: insert_after(t, MHUD_INIT_ANCHOR, MHUD_INIT_ADD, "[IONIQ5N_V42_CLEAN_HUD_INIT]")),
+                    ("mici_hud:update_state", lambda t: replace_once(t, MHUD_UPDATE_OLD, MHUD_UPDATE_NEW, "[IONIQ5N_V42_HUD_UPDATE]")),
+                    ("mici_hud:render_key", lambda t: replace_once(t, MHUD_RENDER_KEY_OLD, MHUD_RENDER_KEY_NEW, "[IONIQ5N_V42_HUD_KEY]")),
+                    ("mici_hud:anim_target", lambda t: replace_once(t, MHUD_ANIM_OLD, MHUD_ANIM_NEW, "[IONIQ5N_V42_CLEAN_ANIM]")),
+                    ("mici_hud:wheel_reserve", lambda t: replace_once(t, MHUD_WHEEL_RESERVE_OLD, MHUD_WHEEL_RESERVE_NEW, "[IONIQ5N_V42_WHEEL_RESERVE]")),
+                    ("mici_hud:side_info_clean", lambda t: replace_once(t, MHUD_SIDE_INFO_OLD, MHUD_SIDE_INFO_NEW, "[IONIQ5N_V42_CLEAN_WHEEL_SIDE]")),
+                    ("mici_hud:set_speed_clean", lambda t: replace_once(t, MHUD_SET_SPEED_OLD, MHUD_SET_SPEED_NEW, "[IONIQ5N_V42_CLEAN_SET_SPEED]")),
                 ],
             ),
         ])
