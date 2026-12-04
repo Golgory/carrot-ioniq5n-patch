@@ -2,6 +2,26 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN ADASIS v2 ATC, NOO & Safe Auto-Overtake Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v4.6 Upgrades (from Dec 4 Night 44.32 km / 44-segment 00000484 real-world road-test analysis):
+  - FIX #1 (Highway Exit Deceleration Lane & LC=2 Expressway Merge — blink_tbt.py, blink_source.py, carrot_serv.py):
+      * Extend LinkClass==2 (Korean expressways / IC-JC connectors) fork lane-change horizon to 1,000 m
+        (while keeping traffic-light suspension strictly LinkClass==1 only) and arterial turns (xTurnInfo 1/2)
+        to >= 350 m so multi-lane cars reach the proper turn lane well before the intersection.
+      * Fix highway exit deceleration lane rejection at night (00000484--32): relax far-outer roadEdge fallback
+        from 3.2 m -> 2.65 m (exit lanes measure 2.83..3.04 m with low guardrail lp[3]), relax taper laneWidth
+        from 2.5 m -> 2.35 m (exit taper measures 2.40..2.48 m), and add 0.20 s geometry-only flicker grace
+        during CONFIRM_SEC while keeping BSD/rear/dashed/front-radar hard safety gates 100% strict.
+  - FIX #2 (Prevent Permanent TbtBlinker Deadlock & Wrong-Lane Pure-ATC Turn — blink_tbt.py, desire_helper.py):
+      * Distinguish explicit driver refusal (opposite blinker / manual cancel -> hard cancel for the route)
+        from momentary steering wheel touch (steeringPressed -> auto re-arm to idle after 4.0 s hands-free),
+        fixing permanent cancellation across SEG 1, SEG 10, and SEG 12.
+      * Guard pure-ATC turnLeft/turnRight from firing when still separated from the turn lane by an open
+        adjacent dashed travel lane at > 35 km/h (SEG 10 wrong-lane 61 km/h turnLeft).
+  - FIX #3 (Prevent Premature Mid-Turn Dropout on 90-Degree Arterial Turns — desire_helper.py):
+      * Raise _check_desire_state turn-end steering angle threshold from 80 deg -> 125 deg with 0.35 s
+        unwinding confirmation (orientation_rate_future < orientation_rate * 0.65), eliminating premature
+        mid-turn desire=none dropouts observed on SEG 6, 36, 39, and 41.
+
 v4.5.1 Hotfix (Fix Comma 4 mici UI Onroad Crash — SubMaster KeyError: 0):
   - FIX #1 (mici/onroad/model_renderer.py):
       * cereal.messaging.SubMaster implements __getitem__ without __contains__, so `"controlsState" in sm`
@@ -115,7 +135,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.04-ioniq5n-v4.5.1"
+PATCH_VERSION = "2026.12.05-ioniq5n-v4.6"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -915,9 +935,14 @@ CARSTATE_TBT_REAR_NEW = """    if self.CP.enableBsm:  # [IONIQ5N_V4_REAR_15M]
 # 6. carrot_serv.py bridge (v4: Highway 2km early exit LC + 600m decel gate + pause <400m)
 # ---------------------------------------------------------------------------
 CARROT_SERV_FORK_DIST_OLD = "    start_fork_dist = np.interp(self.nRoadLimitSpeed, [30, 50, 100], [160, 200, 350])"
-CARROT_SERV_FORK_DIST_NEW = """    start_fork_dist = np.interp(self.nRoadLimitSpeed, [30, 50, 100], [160, 200, 350])  # [IONIQ5N_V4_HW_2KM_FORK]
-    if x_turn_info in (3, 4) and getattr(self, "_patch_hw_link_class", 0) == 1:
-      start_fork_dist = max(start_fork_dist, getattr(self, "_patch_hw_exit_lc_dist", 2000.0))"""
+CARROT_SERV_FORK_DIST_NEW = """    start_fork_dist = np.interp(self.nRoadLimitSpeed, [30, 50, 100], [160, 200, 350])  # [IONIQ5N_V46_HW_2KM_FORK]
+    _plc_hw = getattr(self, "_patch_hw_link_class", 0)
+    if x_turn_info in (3, 4) and _plc_hw == 1:
+      start_fork_dist = max(start_fork_dist, getattr(self, "_patch_hw_exit_lc_dist", 2000.0))
+    elif x_turn_info in (3, 4) and _plc_hw == 2:
+      start_fork_dist = max(start_fork_dist, min(1000.0, getattr(self, "_patch_hw_exit_lc_dist", 2000.0)))
+    elif x_turn_info in (1, 2):
+      start_fork_dist = max(start_fork_dist, 350.0)"""
 
 CARROT_SERV_PAUSE_OLD = "      if 0 <= x_dist_to_turn < atc_start_dist and atc_type in [\"fork left\", \"fork right\"]:"
 CARROT_SERV_PAUSE_NEW = "      if 0 <= x_dist_to_turn < min(atc_start_dist, 400.0) and atc_type in [\"fork left\", \"fork right\"]:  # [IONIQ5N_V4_PAUSE_400M]"
@@ -1223,6 +1248,19 @@ DH_PARAMS_100_ADD = """      def _dh_read_patch_int(k, dflt):  # [IONIQ5N_V4_DH_
       self.patchCanLeftAtcAutoLc = bool(_dh_read_patch_int("PatchCanLeftAtcAutoLc", 1))
       self.patchCanSideSafeGapSec = max(0.5, min(1.5, float(_dh_read_patch_int("PatchCanSideSafeGapSec", 9)) * 0.1))"""
 
+DH_TURN_HOLD_OLD = """    if maneuver_type == "turn" and abs(carstate.steeringAngleDeg) > 80 and orientation_rate_future < orientation_rate:
+      self.turn_disable_count = int(10.0 / DT_MDL)
+    else:
+      self.turn_disable_count = max(0, self.turn_disable_count - 1)"""
+DH_TURN_HOLD_NEW = """    if maneuver_type == "turn" and abs(carstate.steeringAngleDeg) > 125 and orientation_rate_future < orientation_rate * 0.65:  # [IONIQ5N_V46_TURN_HOLD]
+      self._turn_end_confirm = getattr(self, "_turn_end_confirm", 0) + 1
+    else:
+      self._turn_end_confirm = 0
+    if self._turn_end_confirm >= int(0.35 / DT_MDL):
+      self.turn_disable_count = int(6.0 / DT_MDL)
+    else:
+      self.turn_disable_count = max(0, self.turn_disable_count - 1)"""
+
 DH_TBT_ADMIT_OLD = """    if (self.tbt_lane_signal and valid and lamps == BLINKER_RIGHT and st == BLINKER_NONE and
         self._manual_signal_direction == BLINKER_NONE and carstate.vEgo >= LANE_CHANGE_SPEED_MIN and
         not carstate.steeringPressed and not getattr(carstate, 'blinkerLever', 0) and
@@ -1270,7 +1308,7 @@ DH_DASHED_CLEAR_OLD = """    atc_dashed_clear = (
       not getattr(carstate, 'rightBlindspot', True) and getattr(carstate, 'tbtRearInputsAvailable', False) and
       not getattr(carstate, 'tbtRightRearBlocked', True) and right_front_clear(radarState)
     )"""
-DH_DASHED_CLEAR_NEW = """    _is_left_atc = self.atc_type in ('fork left', 'atc left')  # [IONIQ5N_V43_SAFE_GATE]
+DH_DASHED_CLEAR_NEW = """    _is_left_atc = self.atc_type in ('fork left', 'atc left')  # [IONIQ5N_V46_SAFE_GATE]
     _side_name = 'left' if _is_left_atc else 'right'
     _rear_blk = getattr(carstate, 'tbtLeftRearBlocked', True) if _is_left_atc else getattr(carstate, 'tbtRightRearBlocked', True)
     _bsd_now = getattr(carstate, 'leftBlindspot', True) if _is_left_atc else getattr(carstate, 'rightBlindspot', True)
@@ -1283,7 +1321,13 @@ DH_DASHED_CLEAR_NEW = """    _is_left_atc = self.atc_type in ('fork left', 'atc 
       self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange) and
       (self._is_last_lane(side) or side.lane_line_info_raw not in (10, 15, 30, 35))
     )
-    if _atc_no_enterable_lane:
+    _atc_wrong_lane_turn = (
+      not driver_enabled and self.atc_type in ('turn left', 'turn right') and side is not None and
+      self.turn_direction == TurnDirection.none and
+      v_ego > (35.0 / 3.6) and side.lane_line_info_raw in (10, 15, 30, 35) and
+      side.lane_change_available and side.lane_width >= 2.6
+    )
+    if _atc_no_enterable_lane or _atc_wrong_lane_turn:
       desire_enabled = False
     atc_dashed_clear = (
       atc_lane_change_only and not _atc_no_enterable_lane and _atc_dir_allowed and side is not None and _lamp_ok and
@@ -1319,7 +1363,7 @@ DH_SEAL_BYPASS_NEW = """              # [IONIQ5N_V4_NO_BYPASS] Never allow pure 
 # 13. tools/jetlink/blink_tbt.py (v4: Symmetric L+R TBT Blinker + Safe Highway Auto-Overtake!)
 # ---------------------------------------------------------------------------
 BLINK_TBT_FULL = '''"""TBT (Left & Right) + Safe Highway Auto-Overtake physical SPAS indicator controller."""
-# [IONIQ5N_V43_BLINK_TBT]
+# [IONIQ5N_V46_BLINK_TBT]
 import math
 from openpilot.common.atc_params import RIGHT_LANE_CHANGE_MAX_M
 from openpilot.selfdrive.controls.lib.desire_lib.constants import LANE_CHANGE_SPEED_MIN
@@ -1334,6 +1378,8 @@ OVERTAKE_CONFIRM_SEC = 1.5
 REPEAT_DELAY_SEC = 2.0
 START_TIMEOUT_SEC = 5.0
 MANEUVER_TIMEOUT_SEC = 15.0
+DRIVER_REARM_SEC = 4.0
+GEOM_FLICKER_GRACE_SEC = 0.20
 TBT_DISTANCE_MAX_M = 250.0
 INDICATOR_SPEED_MIN = 10 / 3.6
 
@@ -1367,12 +1413,12 @@ def side_geometry_ok(cs, model, side):
         return False
       if not getattr(cs, 'tbtRearInputsAvailable', False):
         return False
-      if not (meta.laneChangeAvailableLeft and 2.5 < meta.laneWidthLeft < 5.0):
+      if not (meta.laneChangeAvailableLeft and 2.35 < meta.laneWidthLeft < 5.0):
         return False
       if not all(math.isfinite(model.roadEdges[0].y[i]) and
                  model.laneLines[1].y[i] - model.roadEdges[0].y[i] >= 2.5 for i in (0, 4, 8)):
         return False
-      _wide_left_edge = all(model.laneLines[1].y[i] - model.roadEdges[0].y[i] >= 3.2 for i in (0, 4, 8))
+      _wide_left_edge = all(model.laneLines[1].y[i] - model.roadEdges[0].y[i] >= 2.65 for i in (0, 4, 8))
       if not (model.laneLineProbs[1] > .5 and (model.laneLineProbs[0] > .25 or _wide_left_edge)):
         return False
       # Strictly dashed white (10, 15) or blue (30, 35) — NEVER yellow center line (2x) or solid!
@@ -1382,16 +1428,28 @@ def side_geometry_ok(cs, model, side):
         return False
       if not getattr(cs, 'tbtRearInputsAvailable', False):
         return False
-      if not (meta.laneChangeAvailableRight and 2.5 < meta.laneWidthRight < 5.0):
+      if not (meta.laneChangeAvailableRight and 2.35 < meta.laneWidthRight < 5.0):
         return False
       if not all(math.isfinite(model.roadEdges[1].y[i]) and
                  model.roadEdges[1].y[i] - model.laneLines[2].y[i] >= 2.5 for i in (0, 4, 8)):
         return False
-      _wide_right_edge = all(model.roadEdges[1].y[i] - model.laneLines[2].y[i] >= 3.2 for i in (0, 4, 8))
+      _wide_right_edge = all(model.roadEdges[1].y[i] - model.laneLines[2].y[i] >= 2.65 for i in (0, 4, 8))
       if not (model.laneLineProbs[2] > .5 and (model.laneLineProbs[3] > .25 or _wide_right_edge)):
         return False
       return cs.rightLaneLine in (10, 15, 30, 35)
   except (AttributeError, IndexError, TypeError, ValueError):
+    return False
+
+
+def side_hard_safety_ok(cs, side):
+  """Check hard safety gates (BSD, rear radar, dashed line) that must NEVER use flicker grace."""
+  try:
+    if side == 'left':
+      return (not getattr(cs, 'leftBlindspot', True) and not getattr(cs, 'tbtLeftRearBlocked', True) and
+              getattr(cs, 'tbtRearInputsAvailable', False) and cs.leftLaneLine in (10, 15, 30, 35))
+    return (not getattr(cs, 'rightBlindspot', True) and not getattr(cs, 'tbtRightRearBlocked', True) and
+            getattr(cs, 'tbtRearInputsAvailable', False) and cs.rightLaneLine in (10, 15, 30, 35))
+  except (AttributeError, TypeError, ValueError):
     return False
 
 
@@ -1415,16 +1473,21 @@ class TbtBlinker:
   def __init__(self):
     self.phase = 'idle'
     self.ready_since = None
+    self.geom_drop_since = None
     self.started = 0.0
     self.completed = 0.0
+    self.cancelled_at = 0.0
+    self.cancelled_hard = False
     self.last_distance = None
     self.last_time = None
     self.reason = 'idle'
     self.display_only = False
     self.side = 'right'
 
-  def cancel(self, reason):
-    self.phase, self.ready_since, self.reason = 'cancelled', None, reason
+  def cancel(self, reason, now=0.0, hard=False):
+    self.phase, self.ready_since, self.geom_drop_since, self.reason = 'cancelled', None, None, reason
+    self.cancelled_at = now
+    self.cancelled_hard = bool(hard)
     return None
 
   def update(self, now, *, enabled, valid, cs, model, nav, manual=False, busy=False,
@@ -1433,12 +1496,13 @@ class TbtBlinker:
     gap = self.last_time is not None and not 0 <= now - self.last_time <= .35
     self.last_time = now
     if not enabled or not math.isfinite(distance_limit) or not 0 < distance_limit <= RIGHT_LANE_CHANGE_MAX_M:
-      self.phase, self.ready_since, self.last_distance = 'idle', None, None
+      self.phase, self.ready_since, self.geom_drop_since, self.last_distance = 'idle', None, None, None
+      self.cancelled_hard = False
       self.reason = 'disabled'
       return None
     if not valid or gap:
-      self.ready_since = None
-      return self.cancel('inputs') if self.phase in ('waiting', 'changing', 'finishing') else None
+      self.ready_since, self.geom_drop_since = None, None
+      return self.cancel('inputs', now, hard=False) if self.phase in ('waiting', 'changing', 'finishing') else None
 
     distance = nav.xDistToTurn
     if nav.xTurnInfo in (2, 4):
@@ -1448,55 +1512,73 @@ class TbtBlinker:
       req_side = 'left'
       side_front_ok = front_clear_left
     else:
-      self.phase, self.ready_since, self.last_distance = 'idle', None, None
+      self.phase, self.ready_since, self.geom_drop_since, self.last_distance = 'idle', None, None, None
+      self.cancelled_hard = False
       self.reason = 'route'
       return None
 
     if not math.isfinite(distance) or distance <= 0 or distance > distance_limit:
-      self.phase, self.ready_since, self.last_distance = 'idle', None, None
+      self.phase, self.ready_since, self.geom_drop_since, self.last_distance = 'idle', None, None, None
+      self.cancelled_hard = False
       self.reason = 'route'
       return None
     if req_side != self.side and self.phase in ('idle', 'cancelled', 'cooldown'):
       self.side = req_side
-      self.phase, self.ready_since, self.last_distance = 'idle', None, None
+      self.phase, self.ready_since, self.geom_drop_since, self.last_distance = 'idle', None, None, None
+      self.cancelled_hard = False
     elif req_side != self.side:
-      return self.cancel('side_changed')
+      return self.cancel('side_changed', now, hard=False)
 
     if str(getattr(model.meta, 'desire', 'none')) in ('turnLeft', 'turnRight'):
-      return self.cancel('turn_started')
+      return self.cancel('turn_started', now, hard=True)
     previous, self.last_distance = self.last_distance, distance
     if previous is not None and distance > previous + 30:
-      return self.cancel('route_jump')
+      return self.cancel('route_jump', now, hard=False)
     opp_blinker = cs.rightBlinker if self.side == 'left' else cs.leftBlinker
-    if manual or cs.steeringPressed or opp_blinker:
+    if manual or opp_blinker:
       if self.phase == 'idle':
-        self.ready_since, self.reason = None, 'driver'
+        self.ready_since, self.geom_drop_since, self.reason = None, None, 'driver'
         return None
-      return self.cancel('driver')
+      return self.cancel('driver', now, hard=True)
+    if cs.steeringPressed:
+      if self.phase == 'idle':
+        self.ready_since, self.geom_drop_since, self.reason = None, None, 'driver'
+        return None
+      if self.phase == 'cancelled':
+        if not self.cancelled_hard:
+          self.cancelled_at = now
+        return None
+      return self.cancel('driver', now, hard=False)
     if busy and self.phase in ('waiting', 'changing', 'finishing'):
-      return self.cancel('atc')
-    if self.phase == 'cancelled':
-      return None
+      return self.cancel('atc', now, hard=False)
 
     state, direction = str(model.meta.laneChangeState), str(model.meta.laneChangeDirection)
     active = state in ('laneChangeStarting', 'laneChangeFinishing')
+    if self.phase == 'cancelled':
+      if self.cancelled_hard or active or cs.leftBlinker or cs.rightBlinker:
+        return None
+      if now - self.cancelled_at < DRIVER_REARM_SEC:
+        return None
+      self.phase, self.ready_since, self.geom_drop_since = 'idle', None, None
+      self.reason = 'rearmed'
+
     if self.phase in ('waiting', 'changing', 'finishing'):
       if now - self.started > MANEUVER_TIMEOUT_SEC or (active and direction != self.side):
-        return self.cancel('maneuver')
+        return self.cancel('maneuver', now, hard=False)
       if active:
         self.phase = 'finishing' if state == 'laneChangeFinishing' else 'changing'
       elif self.phase == 'finishing':
-        self.phase, self.completed, self.ready_since = 'cooldown', now, None
+        self.phase, self.completed, self.ready_since, self.geom_drop_since = 'cooldown', now, None, None
         self.reason = 'completed'
         return None
       elif self.phase == 'changing':
-        return self.cancel('interrupted')
+        return self.cancel('interrupted', now, hard=False)
       elif now - self.started >= START_TIMEOUT_SEC and not self.display_only:
-        return self.cancel('start_timeout')
+        return self.cancel('start_timeout', now, hard=False)
       elif not side_front_ok:
-        return self.cancel('front')
+        return self.cancel('front', now, hard=False)
       elif not candidate(cs, model, nav, distance_limit, side=self.side):
-        return self.cancel('start')
+        return self.cancel('start', now, hard=False)
       self.reason = self.phase
       return ('tbt_display' if self.display_only else 'lane', self.side)
 
@@ -1506,13 +1588,24 @@ class TbtBlinker:
     preparing = (state == 'preLaneChange' and direction == self.side and nav.atcType in expected_atc)
     _side_mask_bit = 1 if self.side == 'left' else 2
     if cs.vEgo >= LANE_CHANGE_SPEED_MIN and (getattr(model.meta, 'indicatorIsolationMask', 0) & _side_mask_bit):
-      self.ready_since, self.reason = None, 'isolation'
+      self.ready_since, self.geom_drop_since, self.reason = None, None, 'isolation'
       return None
-    if ((state != 'off' and not preparing) or cs.leftBlinker or cs.rightBlinker or busy or
-        not side_front_ok or not candidate(cs, model, nav, distance_limit, side=self.side)):
-      self.ready_since = None
+    hard_block = (state != 'off' and not preparing) or cs.leftBlinker or cs.rightBlinker or busy or not side_front_ok or not side_hard_safety_ok(cs, self.side)
+    if hard_block:
+      self.ready_since, self.geom_drop_since = None, None
       self.reason = 'waiting_conditions'
       return None
+    if not candidate(cs, model, nav, distance_limit, side=self.side):
+      # Allow brief <= 0.20s outer-line/taper flicker during confirmation without zeroing timer, ONLY when hard safety is OK
+      if self.ready_since is not None:
+        self.geom_drop_since = now if self.geom_drop_since is None else self.geom_drop_since
+        if now - self.geom_drop_since <= GEOM_FLICKER_GRACE_SEC:
+          self.reason = 'confirming'
+          return None
+      self.ready_since, self.geom_drop_since = None, None
+      self.reason = 'waiting_conditions'
+      return None
+    self.geom_drop_since = None
     self.ready_since = now if self.ready_since is None else self.ready_since
     if now - self.ready_since < CONFIRM_SEC:
       self.reason = 'confirming'
@@ -1724,7 +1817,8 @@ BS_UPDATE_OLD = """    tbt_distance = right_lane_change_distance(params, highway
       if tbt_auto[0] != 'tbt_display' or low_speed_ownership.ready(now, tbt.started, sm['modelV2'].meta,
           record_ownership):
         auto = tbt_auto"""
-BS_UPDATE_NEW = """    _is_hw_now = confirmed_highway(sm, now)  # [IONIQ5N_V4_BS_UPD]
+BS_UPDATE_NEW = """    _is_hw_now = confirmed_highway(sm, now)  # [IONIQ5N_V46_BS_UPD]
+    _lc_now = int(getattr(cs, 'vehicleNaviLinkClass', 0))
     _patch_atc_en = bool(_read_param_int(params, 'PatchCanAtcEnable', 1))
     _patch_hw_noo = bool(_read_param_int(params, 'PatchCanHighwayNooEnable', 1))
     _hw_exit_d = max(500, min(2000, _read_param_int(params, 'PatchCanHwExitLcDist', 2000)))
@@ -1732,7 +1826,9 @@ BS_UPDATE_NEW = """    _is_hw_now = confirmed_highway(sm, now)  # [IONIQ5N_V4_BS
     # F-03 fix: Never deadlock when upstream AutoTurnControlRightLaneChange defaults to 0 while PatchCanAtcEnable=1!
     if _is_hw_now and (_patch_atc_en or _patch_hw_noo):
       tbt_distance = max(tbt_distance, float(_hw_exit_d))
-    elif not _is_hw_now and _patch_atc_en and tbt_distance <= 0:
+    elif _lc_now == 2 and (_patch_atc_en or _patch_hw_noo):
+      tbt_distance = max(tbt_distance, min(1000.0, float(_hw_exit_d)))
+    elif not _is_hw_now and _patch_atc_en and tbt_distance < 350.0:
       tbt_distance = 350.0
     _gap_sec = max(0.5, min(1.5, _read_param_int(params, 'PatchCanSideSafeGapSec', 9) * 0.1))
     _left_tbt_en = bool(_read_param_int(params, 'PatchCanLeftAtcAutoLc', 1))
@@ -2856,7 +2952,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             (
                 repo / "openpilot/selfdrive/carrot/carrot_serv.py",
                 [
-                    ("carrot_serv:hw_2km_fork", lambda t: replace_once(t, CARROT_SERV_FORK_DIST_OLD, CARROT_SERV_FORK_DIST_NEW, "[IONIQ5N_V4_HW_2KM_FORK]")),
+                    ("carrot_serv:hw_2km_fork", lambda t: replace_once(t, CARROT_SERV_FORK_DIST_OLD, CARROT_SERV_FORK_DIST_NEW, "[IONIQ5N_V46_HW_2KM_FORK]")),
                     ("carrot_serv:pause_400m", lambda t: replace_once(t, CARROT_SERV_PAUSE_OLD, CARROT_SERV_PAUSE_NEW, "[IONIQ5N_V4_PAUSE_400M]")),
                     ("carrot_serv:can_atc_bridge", lambda t: insert_before(t, CARROT_SERV_ANCHOR, CARROT_SERV_BRIDGE, "IONIQ5N_CAN_ATC_NOO_PATCH")),
                     ("carrot_serv:fork_cap", lambda t: insert_after(t, CARROT_SERV_FORK_CAP_ANCHOR, CARROT_SERV_FORK_CAP_ADD, "[IONIQ5N_FORK_CAP]")),
@@ -2896,22 +2992,23 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("desire:init", lambda t: replace_once(t, DH_INIT_OLD, DH_INIT_NEW, "[IONIQ5N_V4_DH_INIT]")),
                     ("desire:params_tbt", lambda t: replace_once(t, DH_PARAMS_TBT_OLD, DH_PARAMS_TBT_NEW, "[IONIQ5N_V4_DH_TBT]")),
                     ("desire:params_100", lambda t: insert_after(t, DH_PARAMS_100_ANCHOR, DH_PARAMS_100_ADD, "[IONIQ5N_V4_DH_PARAMS]")),
+                    ("desire:turn_hold_125d", lambda t: replace_once(t, DH_TURN_HOLD_OLD, DH_TURN_HOLD_NEW, "[IONIQ5N_V46_TURN_HOLD]")),
                     ("desire:pre_signal_1.0s", lambda t: replace_once(t, DH_TBT_ADMIT_OLD, DH_TBT_ADMIT_NEW, "[IONIQ5N_V4_PRE_SIGNAL]")),
                     ("desire:left_auto_lc", lambda t: replace_once(t, DH_MANUAL_LEFT_OLD, DH_MANUAL_LEFT_NEW, "[IONIQ5N_V4_LEFT_AUTO]")),
-                    ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V43_SAFE_GATE]")),
+                    ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V46_SAFE_GATE]")),
                     ("desire:seal_bypass", lambda t: replace_once(t, DH_SEAL_BYPASS_OLD, DH_SEAL_BYPASS_NEW, "[IONIQ5N_V4_NO_BYPASS]")),
                 ],
             ),
             (
                 repo / "tools/jetlink/blink_tbt.py",
-                [("blink_tbt:lr+overtake", lambda t: replace_whole(t, BLINK_TBT_FULL, "[IONIQ5N_V43_BLINK_TBT]"))],
+                [("blink_tbt:lr+overtake", lambda t: replace_whole(t, BLINK_TBT_FULL, "[IONIQ5N_V46_BLINK_TBT]"))],
             ),
             (
                 repo / "tools/jetlink/blink_source.py",
                 [
                     ("blink_src:imp", lambda t: replace_once(t, BS_IMPORT_OLD, BS_IMPORT_NEW, "[IONIQ5N_V4_BS_IMP]")),
                     ("blink_src:init", lambda t: replace_once(t, BS_INIT_OLD, BS_INIT_NEW, "[IONIQ5N_V4_BS_INIT]")),
-                    ("blink_src:update", lambda t: replace_once(t, BS_UPDATE_OLD, BS_UPDATE_NEW, "[IONIQ5N_V4_BS_UPD]")),
+                    ("blink_src:update", lambda t: replace_once(t, BS_UPDATE_OLD, BS_UPDATE_NEW, "[IONIQ5N_V46_BS_UPD]")),
                     ("blink_src:lease_lr", lambda t: replace_once(t, BS_LEASE_OLD, BS_LEASE_NEW, "[IONIQ5N_V4_LEASE_LR]")),
                 ],
             ),
