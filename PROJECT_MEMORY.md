@@ -1,20 +1,11 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-04 (`0000047d~00000481` 오후 138.10 km / 198세그먼트 실주행 검증 기반 `v4.3` 작성)
-- **작업 중 버전**: `PATCH_VERSION = "2026.12.04-ioniq5n-v4.3"` (`v4.2` 실차 배포 커밋 `6b60162` 기반)
-- **핵심 변경 (`v4.2 → v4.3`)**:
-  - **고속도로 2,000 m 자동 깜박이 복구 (`signal_road_policy.py`)**: `carrot_navi` 데몬 빈 하트비트(`alive=True, connected=False`)에서 `carState.vehicleNaviLinkClass == 1` 폴백이 우회되던 버그 수정 → `1,996 m ~ 501 m` 구간 자동 깜박이 정상 작동
-  - **TBT 확인 타이머 깜박임 리셋 제거 (`tools/jetlink/blink_tbt.py`)**: `side_geometry_ok()`의 먼 바깥 경계선 확률(`laneLineProbs[0]/[3]`)을 `> 0.25` 또는 `roadEdges >= 3.2 m`로 완화(경계선 `> 0.50` · `roadEdges >= 2.5 m` · 점선 `(10, 15, 30, 35)` · BSD/후방/전방 레이더는 엄격 유지)
-  - **끝차로/실선 유령 화살표 억제 & 예고 1.0초 정합 (`desire_helper.py`)**: 순수 ATC에서 `_is_last_lane(side)` 또는 비점선일 때 `preLaneChange` 화살표 억제(수동 깜박이·교차로 회전·진행 중 차선변경 무영향, 점선 감속차로 등장 시 자동 재무장) + 사전 깜박이 예고 `1.2s → 1.0s`
-  - **고속도로 분기 기본 상한속도**: `PatchCanNooForkMaxSpeed` 기본값 `70 → 80 km/h`
-  - **실차 안전 검증 튜닝 (`192.168.45.39`)**: `LateralTorqueCustom=0` (`override.toml`·실차 학습 `[3.17, 0.097]` 사용), `CustomSteerDeltaUp=4` (`safety_hyundai_canfd.h` `max_rt_delta=112` 이내 `25×4=100`), `AutoCurveSpeedFactor=75` (`2.53 m/s²`), `AutoCurveSpeedLowerLimit=45`, `VehicleNaviCurveSpeedFactor=115`, `PatchCanNooForkMaxSpeed=80`
-- **핵심 변경 (`v4.1 → v4.2`)**:
-  - **직선 유령 브레이킹 제거**: `0x4BA ptype=16 (v0=3, v1=11)` → `xTurnInfo=7` 목적지 정지 오발동 완전 제거(`PatchCanDestStopEnable=0`), `PatchCanNonHighwayCurve` 기본 OFF(`0`) 및 `LinkClass=5` `<= 55 km/h` 급커브 전용 필터 추가
-  - **아이오닉 5 N 실제 점선 코드 수정**: `CAM_0x362` 실측값(`10` 백색 점선/`30` 청색 점선, `15/35` 0건)을 반영해 `desire_helper.py`·`blink_tbt.py` 점선 게이트를 `(10, 15, 30, 35)`로 교정
-  - **클러스터·HUD 차선 종류 표시 (`hyundaicanfd.py`)**: `CAR.HYUNDAI_IONIQ_5_N`을 `NON_DBC_CLUSTER_VALUE_CARS`/`DASHED_LANE_CARS`에 추가하고 `PatchCanClusterDashedLine=1`에서 점선(`8/10`)·백색 실선(`2`)·황색/BSD(`4`) 구분 출력
-  - **Comma 4 (`mici`) 화면 정돈 (`hud_renderer.py`, `model_renderer.py`)**: `PatchCanCleanMiciHud=1`에서 `speed_bg.png` 물결 무늬 제거, 속도/SET/기어/간격/`vNAVI` 카드화, 우측 타깃·커브 배지 수직 정렬, 디버그 텍스트 잔상(`shadow_offset=8→1.5`) 제거, 우상단 `[L / R]` 차선 배지 추가, 버스전용차선(`3x`) 하늘색 렌더링
-  - 당근웹 `패치(실험)` 4개 소그룹 **21개** 실시간 제어 항목
-- **다음 단계**: **카본(높음) 제로트러스트 검증 → GitHub 푸시 & `192.168.0.61` 배포**
+- **최종 갱신일**: 2026-12-05 03:05 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.05-ioniq5n-v4.9"` (코드 커밋 `c276c0c`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `172.30.1.93` 배포 완료)
+- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 제로트러스트 재검증 `CONFIRM`** (잔여 결함 0건, 회귀 0건, 65/65 앵커 유일, 23개 파일+`patch_pull.js` 바이트 일치, `test_settings_schema.py` 58/58 PASS, 실차 `/api/settings` 243항목 중복 0)
+- **사용자 운영 선호**:
+  - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
+  - 현재 실차 토크·턴 속도 튜닝값은 **추가 실주행 테스트 후 로그 분석을 거쳐 조정 예정** (무단 변경 금지).
 
 ---
 
@@ -23,72 +14,93 @@
 | 항목 | 상세 정보 |
 | :--- | :--- |
 | **차량** | 2024 현대 아이오닉 5 N (`HYUNDAI_IONIQ_5_N`, ccNC CAN-FD, HDA II, `hyundai_m` 하네스) |
-| **기기 / 네트워크** | Comma 4 (`mici`), Wi-Fi IP `192.168.0.61` (당근웹 `:7000`, SSH `:22`, Web Terminal PTY `/ws/terminal_pty`) |
+| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP `172.30.1.93:7000` (이전 IP: `192.168.0.61`, `192.168.45.39` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` |
 | **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 `carrot-wip`, 기준 커밋 `66a728aee7393cac5cf8188ecb82279dfb8aa0ae` |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
-| **GitHub 업스트림 포크** | `https://github.com/Golgory/openpilot` |
-| **로컬 패치 패키지** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (`apply_patch.py`, `install_on_comma.sh`, `README.md`) |
-| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (10개 파일 수정 + `web/js/patch_pull.js`) |
-
-### 실차 검증 완료 CAN 하드웨어 구성 (`0000046d` 로그 실측)
-- **순정 내비 ADASIS v2 (Bus 0 ECAN, 8 bytes)**:
-  - `0x4A3` (`HDA_INFO_4A3`): `LinkClass` (`1`=고속도로, `2`=IC, `3`=JC, `5`=국도/간선, `0`=시내), `Frwinfo`, `SPEED_LIMIT`, `TollExist`, `TunnelExist`
-  - `0x4B4` (`NEW_MSG_4B4`, POSITION): 1~10 Hz 상시 송신 (경로 생존 판정 기준)
-  - `0x4B9` (`NEW_MSG_4B9`, SEGMENT): `calculated_route` (`1`=안내, `0`=MPP, `2`=리셋), `path_index=8`, FOW/차로수, Byte3 상위 5비트 세그먼트 제한속도. **주의: 유효 버스트 ~80 ms 후 `0xFF*8` 패딩 3프레임 송신 + 최장 300.6초 희소 무수신 구간 존재**
-  - `0x4BA` (`NEW_MSG_4BA`, PROSHORT): `ptype=1` 주경로 곡률, `ptype=16 (v0=3, v1=11)` 목적지 잔여거리(`<4000 m`), `v0=1/2` 분기/합류 테이퍼
-  - `0x4BF` (`NEW_MSG_4BF`, STUB): `spf=0, btype=0xA9` 주경로(MPP) 회전각(`*1.40625°`)·FOW(`2`=본선, `3`=JC램프, `5`=IC램프, `7`=휴게소/톨 램프)·최대 `2000 m` 전방 예고; `spf=1, btype=0x49/0x01` 분기/합류 서브패스
-  - `0x4DC` (`1244`, `NEW_MSG_4DC`, 신규 발굴): 고속도로 램프 곡률 (`PROSHORT`, `path_index=9`, `ptype=1`)
-  - `0x4C1` (`1217`, `NEW_MSG_4C1`, 신규 발굴): 고속도로 램프 세그먼트 (`path_index=9`, 예비)
-- **차선변경·안전 센서 & 깜박이 하드웨어 (실차 확인 완료)**:
-  - **SPAS 깜박이 킥 (`CanfdBlinkerKick`) 규격 100% 일치**: Bus 0 `0x165(24B)`, `0x16A(32B)`, `0x3C1(8B)`
-  - **측후방 BSD & 후방 거리**: Bus 2 `0x1BA(24B)`(좌·우 BSD), `0x162(32B)`(`CCNC_0x162`), `0x1EA(32B)`(`ADRV_0x1ea`) *(참고: 후방 감지 거리는 `24.9 m`에서 포화)*
-  - **전방 레이더**: `radarState.leadOne`, `leadLeft`, `leadRight`, `leadsLeft`, `leadsRight`
+| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (`apply_patch.py`, `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
+| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (23개 파일 수정 + `web/js/patch_pull.js`, `--revert` 시 생성 코너레이더 DBC 2개 포함 총 25파일 정리) |
+| **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. `v3` 패치 핵심 구조 및 반드시 유지해야 할 안전 불변식
+## 2. 버전별 핵심 변경 이력 (`v4.2 → v4.9`)
 
-1. **DBC 이중 패치 + 동적 가드**: `generator/hyundai/hyundai_canfd.dbc`와 `hyundai_canfd_generated.dbc` 양쪽에 ID 중복 검사 후 `1217`/`1244` 추가 + `carstate.py`에서 `parser.dbc.name_to_msg` 확인 후 등록(scons 재생성 시 `card` 크래시 원천 차단).
-2. **`0x4B9` 라이프사이클 처리**:
-   - `empty_wrapped_segment`: 전 차종에서 `0xFF*8` 패딩 무시 (`[IONIQ5N_FF_PADDING]`)
-   - 희소 타임아웃 확장: `self.vehicleNaviSegment4b9Seen and position_recent` 시 600초 유지 (`[IONIQ5N_SPARSE_4B9_ROUTE]`, `[IONIQ5N_SPARSE_4B9_TIMEOUT]`), `0x4B4` 두절 시 1.01초 내 안전 해제
-3. **타임스탬프 중복 방지 + `vl_all` 버스트**: `vehicleNaviExt4baTimestamp`/`4b9Timestamp`/`4bfTimestamp`로 100 Hz 중복 소비 차단, `0x4BF` 멀티프레임 버스트(`vl_all`) 전수 처리.
-4. **고속도로 분기 우선 분류**: `_navi_classify_mpp_stub`에서 고속도로 본선→램프(`FOW 3,5,7`) 분기를 `PatchCanTurnMinAngle`보다 먼저 평가 + `_navi_add_turn`에서 `is_hw_exit` 보호.
-5. **`carrot_serv.py` `nRoadLimitSpeed` 무오염**: 분기 상한속도(`PatchCanNooForkMaxSpeed`)는 `nRoadLimitSpeed`에 덮어쓰지 않고 `update_auto_turn()` 직후 `atc_desired`에만 적용(`start_fork_dist=350 m` 및 HUD 제한속도 보존).
-6. **2중 Git Pull & 5번째 설정 탭 `패치(실험)`**:
-   - 당근웹 `[git pull]` 완료 후 전체 패치 자동 재적용(실패 시 `--ui-only` 폴백), `[패치 pull]`은 `_needs_repo_lock` 보호.
-   - `carrot_settings.json` 5번째 대분류 `패치(실험)` (`PATCH_EXP`) + `params_keys.h` 11개 `PatchCan*` 파라미터 실시간 연동.
+### `v4.9` (`c276c0c`, 2026-12-05 — Carbon `high` 감사 `N1`~`N4b` 해결 & 최종 `CONFIRM`)
+- **`N1` [Major 안전] `_atc_wrong_lane_turn` 점유 차로·실선 포켓 역전 차단 (`desire_helper.py`)**:
+  - 기존 `side.lane_change_available` + 점선 전용 조건은 옆 회전차로에 차량이 있거나 교차로 직전 30 m 백색 실선(`11`/`14`) 포켓 진입 시 `False`로 뒤집혀 55 km/h에서 옆 차로를 가로지르는 `turnLeft/turnRight`를 허용하는 결함이 있었음.
+  - **기하학적 인접 동방향 차로 존재 여부** `(side.lane_line_info_raw // 10 in (1, 3)) and (side.lane_available or side.edge_available) and side.lane_width >= 2.6`로 교체 (황색 중앙선 `2x` 제외, 연석·`≤35 km/h`·수동 레버 깜박이 허용, TBT 자동 깜박이 우회 차단).
+- **`N2` [Moderate] 90° 턴 중간 보행자 양보 이탈 방지 (`desire_helper.py`)**:
+  - `_peak_unwind`에 최소 누적 요각 바닥값 `self._turn_yaw_accum >= 0.7854` (`45°`) 및 `math.isfinite(_steer_abs)` 가드 추가 (회전 초반 `17.4°`에서 보행자 양보 시 조기 해제 방지).
+- **`N3` [Moderate] 순정 CAN 회전(`turn_info in (1, 2)`) `-25 m` 유지 (`carstate.py`, `carrot_serv.py`)**:
+  - `carstate._update_ioniq5n_turn_output`에서 `turn_info in (1, 2)`를 노드 통과 후 `+25 m`까지 유지하며 `max(-24.5, _rem0)` 발행, `carrot_serv.py`에서 `can_turn_dist > -25.0` 수용 (`PatchCanDistOffsetM >= 0`에서도 교차로 중간 이탈 없이 `DH_TURN_HOLD_NEW`가 턴 해제 담당; 속도 감속은 `0 m`에서 정상 해제, 분기 `3/4`는 `>= 0.0`, `TbtBlinker`는 `<= 0` 즉시 리셋).
+- **`N4a` / `N4b` [Minor]**:
+  - `carrot_serv.py`에서 외부 `carrotNavi` 활성 시 `roadcate in (0, 1)`로 고속도로 판정 일치 (`signal_road_policy`/`blink_source`와 1:1 정합).
+  - `blink_tbt.py`에서 `cancel_reason == 'turn_started'` 상태의 `+30 m` 다음 턴 점프 시만 `_reset_maneuver('route_next')`로 리셋 (운전자 거부 `driver` 하드 취소 `M2`는 100% 보존).
 
-### Comma 4 현재 주요 설정 스냅샷 (실주행 전)
-- `AutoTurnControl = 2` (차선변경·턴+속도)
-- `AutoTurnControlRightLaneChange = 0` (미활성)
-- `LaneChangeNeedTorque = 0` (즉시 차선변경)
-- `LaneChangeBsd = 0` (BSD 검출 시 토크 허용)
-- `TrafficLightDetectMode = 2` (신호정지/출발 모두 ON)
-- `CanfdBlinkerKick = 0`, `AutoBlinkerControl = 0` (SPAS 자동 깜박이 아직 OFF)
-- `VehicleNaviCurveControl = 1`, `VehicleNaviRampCurveControl = 1`
-- `PatchCan*` 11개 항목: 전부 기본값 (`Atc=1, CityTurn=1, TurnMinAngle=35°, ArterialForkAngle=28°, DestStop=1, HighwayNoo=1, Ramp4dc=1, NooForkMaxSpeed=70km/h, NooArmDist=600m, NonHighwayCurve=1, DistOffsetM=0m`)
+### `v4.8` (`64abaaf`, 2026-12-05 — 독립 감사 `M1`~`M4`, `m1`~`m7` 일괄 수정)
+- **`M1`**: `PATCH_SETTING_PARAMS`의 `SteerRatioHighSpeedRate` 4중 중복 제거 + `patch_carrot_settings_json` 자동 중복 정리(self-healing)·`by_name` 갱신·고유성 강제 검증 → 실차 `/api/settings` 슬라이더 4개 → 1개 복구 (`test_settings_schema.py` 58/58 PASS).
+- **`M2`·`M3`·`m1` (`blink_tbt.py`)**: `cancel()`에서 기존 `cancelled_hard` 보존, `route_jump`는 활성 단계에서만 취소, `interrupted`(차선변경 중 중단) 즉시 `hard=True`, 소프트 재무장 한도(`SOFT_REARM_MAX=2`, `DRIVER_TOUCH_REARM_MAX=3`), 지오메트리 유예 누적 예산(`GEOM_FLICKER_BUDGET_SEC=0.25s`, 24% 듀티 오발화 차단), `vEgo/gear/canValid/trailer/steeringPressed/steerFault*`를 `side_hard_safety_ok()` 하드 게이트로 승격.
+- **`M4`·`m2`·`m3` (`desire_helper.py`)**: 90° 턴 해제를 누적 요각(`≥65°`) + 피크 대비 조향 복귀 + `round(0.35/DT_MDL)=7프레임(0.35s)`으로 보강, `_tbt_admitted` 추적해 TBT 자동 깜박이의 `_atc_wrong_lane_turn` 우회 차단.
+- **`m4`·`m6`·`m7`**: `blink_source.py`↔`carrot_serv.py` 거리 기준 64/64 완전 일치, `DISPATCHER_AFTER_GITPULL_ANCHOR` 고유화(1× 매칭), `--revert` 시 생성 코너레이더 DBC 2개(`REVERT_EXTRA_REL_FILES`) 정리.
+
+### `v4.7` (`60a3cb7`, 2026-12-05)
+- **고속 SR 배율 (`SteerRatioHighSpeedRate`, `50~150%`, 기본 `100%`)** 추가 (`params_keys.h`, `carrot_settings.json` `STEER_FEEL`, `steer_ratio.py`, `controlsd.py`): `40~150 km/h` 선형 보간 (`108%` 기준 `95 km/h` 1.04× / `130 km/h` 1.065× / `150 km/h` 1.08×).
+
+### `v4.6` (`586bdd7`, 2026-12-05 — `00000484` 44.32 km 실주행 5대 증상 분석·수정)
+- `TbtBlinker` 일시적 핸들 터치(`steeringPressed`) 4.0초 소프트 재무장, 고속도로 감속/합류 차로 기하 임계 보강(`laneWidth > 2.35 m`, `edge >= 2.65 m`, `0.20 s` 순간 드롭 유예), `LinkClass=2` 분기 `1,000 m`(신호등 정지 중단은 `LC=1` 전용 유지), 국도 회전 `350 m`, `_atc_wrong_lane_turn` 가드, 90° 턴 조기 이탈 보정.
+
+### `v4.5.1` (`2258fc5`) / `v4.5` / `v4.4` / `v4.3` / `v4.2`
+- **`v4.5.1`**: `mici/onroad/model_renderer.py`의 `"controlsState" in sm` (`SubMaster.__contains__` 미구현 → `KeyError: 0` 온로드 13초 반복 크래시) → `getattr(sm, "valid", {}).get("controlsState", False)`로 수정.
+- **`v4.5`**: 클러스터·HUD 레이더 주변차량 6슬롯 보강 (`PatchCanClusterRadarObjects` 0:OFF / 1:Auto / 2:ON).
+- **`v4.4`**: Comma 4 `mici` 레인모드(시안-블루) vs 레인리스(초록) 경로 색상 및 HUD 모드 배지 구분.
+- **`v4.3`**: `signal_road_policy.py` `carrotNavi` 빈 하트비트 고속도로 폴백 버그 수정(2,000 m 깜박이 복구), 끝차로/실선 유령 화살표 억제, 사전 깜박이 예고 `1.0s`.
+- **`v4.2`**: 직선 유령 브레이킹 제거(`PatchCanDestStopEnable=0`, `PatchCanNonHighwayCurve=0` 기본 OFF), Ioniq 5 N 실측 점선 코드 `(10, 15, 30, 35)` 반영, 클러스터 차선 종류 표시, Clean `mici` HUD.
 
 ---
 
-## 3. 실주행 후 점검 및 세부 튜닝 체크리스트
+## 3. 실차 NNFF · 제어이론 확정 사실 (중요)
 
-주행 완료 후 `192.168.0.61:7000`에서 새 주행 로그를 내려받아 아래 항목을 우선 분석·튜닝 예정:
-1. **교차로 회전 타이밍**: 실제 회전 지점 대비 `xDistToTurn` 오차 확인 → `PatchCanDistOffsetM` (`-30..+30 m`) 보정값 도출.
-2. **고속도로 IC/JC 분기 및 `0x4DC` 램프 감속 체감**: 감속 시작 시점(`PatchCanNooArmDist`) 및 분기 상한(`PatchCanNooForkMaxSpeed`) 적정성, 통과 IC 무오탐 재확인.
-3. **국도·간선(`LinkClass=5`) 커브 감속 체감**: 과감속/부족 구간 여부 확인.
-4. **신호등 정지·출발 (`TrafficLightDetectMode=2`)**: 앞차 없는 교차로에서 정지선 위치(`TrafficStopDistanceAdjust`) 및 한국 4구/좌회전 화살표 신호 오동작 여부 확인.
+### A. NNFF 실제 동작 상태: **100% 비활성화 (`use_nnff = False`, `use_nnff_lite = False`)**
+- 기기 파라미터에 `NNFF = 1`이 켜져 있어도 **실주행에서는 선형 토크 제어기(`LAF / Friction / Kp·Ki·Kf`)만 동작**함:
+  1. `opendbc/car/torque_data/neural_ff_weights.json`: Bolt/Volt 전용 (IONIQ 없음).
+  2. `opendbc/car/torque_data/lat_models/`: 일반 아이오닉 5용 `HYUNDAI_IONIQ_5.json`만 존재, **`HYUNDAI_IONIQ_5_N.json` 없음**. `interfaces.py:192,195` (`car not in model_path`)에서 `get_nn_model_path('HYUNDAI_IONIQ_5_N', '') -> None`.
+  3. 실차 `Params` `NNFFModelName = None`, `00000484` `rlog.zst` (`seg 0, 1, 15`) `carFingerprint = 'HYUNDAI_IONIQ_5_N'`, `nnLog` 비어있지 않은 프레임 `0 / 6,258`.
+- **주의 사항**:
+  - **`HYUNDAI_IONIQ_5.json` 별칭/복사 금지**: 5 N 전용 R-MDPS(`SR 12.54` vs 일반 5 `14.3~16.0`), e-LSD/ECS, 275 타이어로 모델 불일치·고속 진동 위험.
+  - **`NNFFLite = 0` 유지 권장**: 현대 CAN-FD는 `useSteeringAngle = True`여서 `latcontrol_torque.py:214–217`에서 lookahead/actual lateral jerk를 `0.0`으로 강제 초기화하므로 사실상 `NNFFLite = 0`과 동일한 무효 동작 + 100 Hz 연산 부하만 추가됨.
+
+### B. `SteerRatioHighSpeedRate = 108%` 물리 효과 (선형 `LatControlTorque`)
+- **고속 직진 피드백 강성** `∂τ/∂δ_sw ∝ 1/sR`: `100 km/h`에서 **`-4.2%`**, `130 km/h`에서 **`-6.1%`** 감소 → 직진 안정성 소폭 향상.
+- **지속 커브 평형 조향각 요구량**: `+4~8%` 증가 → 현재 `CustomSR = 11.0`이 순정 스펙(`12.54`)보다 작아 생기던 고속 언더스티어 편향을 완화(`11.72 @130 km/h`, `11.88 @150 km/h`).
+
+### C. 실차 토크 튜닝 상태 및 추후 조정 메모 (`M5` / `m10`)
+- **현재 실차(`172.30.1.93`) 적용 중인 주요 파라미터 스냅샷 (2026-12-05 03:00 KST, 미변경 보존)**:
+  - `LateralTorqueCustom = 1`, `LateralTorqueAccelFactor = 2500` (`2.50`), `LateralTorqueFriction = 0`
+  - `LateralTorqueKpV = 115` (`1.15`), `LateralTorqueKiV = 10` (`0.10`), `LateralTorqueKf = 100` (`1.00`), `LateralTorqueKd = 0`
+  - `CustomSteerMax = 409`, `CustomSteerDeltaUp = 3`, `CustomSteerDeltaDown = 5` (Panda TX 실제 한계 `max_steer=512, rate=10/10, max_rt_delta=112` 이내; 최악 `75~78 < 112`)
+  - `CustomSR = 110` (`11.0`), `SteerRatioRate = 100`, `SteerRatioHighSpeedRate = 108`
+  - `AutoTurnControlSpeedTurn = 25`, `AutoCurveSpeedFactor = 75`, `AutoCurveSpeedLowerLimit = 45`, `VehicleNaviCurveSpeedFactor = 115`, `PatchCanNooForkMaxSpeed = 80`
+  - `PatchCanNonHighwayCurve = 0` (기본 OFF: `LinkClass=5` 국도 직선·완만 커브 오감속 방지; 55 km/h 이하 급커브에만 필요 시 ON)
+  - `NNFF = 1` (실동작 OFF), `NNFFLite = 0`
+- **핵심 제어이론 메모 (다음 주행 테스트 후 검토)**:
+  - **`LateralTorqueFriction = 0` (또는 `≤ 20`) 유지 필수**: `00000484--15`에서 `LateralTorqueCustom=0` (`friction=0.097`)이 `CustomSteerMax=409` 배율과 맞물려 2.0 Hz 고속 범프 좌우 진동을 유발했던 직접 원인.
+  - **`CustomSteerMax = 409` 스케일 효과 (`M5`)**: 순정 CAN-FD `STEER_MAX = 270` 대비 물리 토크 `1.515×` 증폭. `LAF=2500` + `KpV=115` + `CustomSR=11.0` 조합은 순정(`3.17`, `270`, `12.54`) 대비 실효 P `2.21×` / FF `1.92×` / 각도루프 `2.36~2.52×`. 주행 중 고속 미세 진동·과민감이 느껴지면 **`KpV 115 → 100~105`** 또는 **`LAF 2500 → 2800~3000`** 완화, 또는 `LateralTorqueCustom=0`으로 1~2회 고속 주행해 `409` 스케일 기준 `liveTorqueParameters.latAccelFactorFiltered` 재학습 + rlog PSD(`1.5~3 Hz`) 확인 권장.
+  - **좁은 우회전 속도 (`m10`)**: `AutoTurnControlSpeedTurn = 25 km/h`는 `R=8~11 m` 좁은 우회전에서 저속 횡가속 클립(`4.5 m/s²`, `R_min=10.7 m`)에 걸려 바깥으로 밀릴 수 있음 → 실주행에서 우회전이 넓게 돌면 **`20~22 km/h`**로 하향.
 
 ---
 
-## 4. `v4` 확장 기능 로드맵 (사용자 검토 요청 항목)
+## 4. 실차 CAN 하드웨어 구성 & 패치 불변식 (요약)
 
-1. **고속도로 분기 2 km 조기 자동 차선 변경**:
-   - `0x4BF` 2,000 m 예고 + `LinkClass=1` 연동으로 분기 `2,000 m` 이내 진입 시 진출 방향 끝차로까지 한 차로씩 안전하게 선제 이동.
-   - 필요 시 `CanfdBlinkerKick`(SPAS 자동 깜박이) 연동 및 좌측 분기(`fork left`) 다중 안전게이트 자동화 옵션 검토.
-2. **안전 우선 고속도로 자동 추월 (Auto Overtake)**:
-   - **고속도로 분기 `≤ 2,000 m` 시 자동 추월 원천 금지(Veto)** + 진출 차로 복귀 우선.
-   - **5중 사전 안전 게이트**: 좌측 BSD(`0x1BA`, 2초 홀드) + 좌측 후방 거리(`0x162`/`0x1EA` `≥ 20 m`) + 좌전방 레이더(`leadLeft`/`leadsLeft` TTC) + **깜박이 1.5~2.0초 사전 점등** + 진행 중 BSD/조향 개입 시 즉시 복귀(Abort).
-   - 후방 감지 포화(`24.9 m`) 한계 고려: `패치(실험)`에 **운전자 컨펌 모드 vs 완전 자동 모드**, 금지 거리(`2000 m`), 속도차 기준, 추월 후 자동 복귀 ON/OFF 제공.
-3. **신호등 감지 고도화(선택)**:
-   - 실주행에서 E2E 단독 신호등 인식 한계가 확인될 경우, 전방 카메라 경량 ONNX 신호등 인식 → `carrot_serv.py` `traffic_state` / `signal_start_guard` 연동 검토.
+- **순정 내비 ADASIS v2 (Bus 0 ECAN, 8B)**: `0x4A3`(`LinkClass`: 1=고속도로, 2=IC, 3=JC, 5=국도/간선, 0=시내), `0x4B4`(POSITION 1~10 Hz 생존 기준), `0x4B9`(SEGMENT, `0xFF*8` 패딩 무시 + 600초 희소 유지), `0x4BA`(PROSHORT 곡률), `0x4BF`(STUB `0xA9` 최대 2,000 m 예고, `vl_all` 버스트 전수 소비), `0x4DC`(1244 램프 곡률), `0x4C1`(1217 램프 세그먼트).
+- **차선변경·안전 센서 & SPAS 킥**: SPAS 깜박이 Bus 0 `0x165/0x16A/0x3C1`, 측후방 BSD Bus 2 `0x1BA`, 후방 15 m `0x162`/`0x1EA`(24.9 m 포화), 점선 허용 코드 `(10, 15, 30, 35)`, 사전 깜박이 예고 `1.0 s`, 신호등 감지 중단은 `LinkClass == 1` 전용.
+- **DBC 이중 패치 + 동적 가드**: `generator/hyundai/hyundai_canfd.dbc`와 `hyundai_canfd_generated.dbc` 양쪽 패치 + `carstate.py` `name_to_msg` 존재 확인.
+- **2중 Git Pull 구조**: 당근웹 `[git pull]`은 업스트림 `carrot-wip` 갱신 후 패치 자동 재적용(실패 시 `--ui-only` 폴백), `[패치 pull]`은 `/data/carrot_patch` 갱신 → `--revert → --check → apply` 원클릭 수행.
+
+---
+
+## 5. 다음 주행 테스트 체크리스트 (`v4.9` 실차 검증용)
+
+1. 주행 전 Comma 4 **1회 재부팅(또는 시동 재기동)**으로 `v4.9` Python 변경사항 완전 반영 확인.
+2. **국도 90° 좌/우회전**: `N1`(옆 점유 회전차로·30 m 백색 실선 포켓 오회전 차단), `N2`(횡단보도 보행자 양보 중 턴 유지), `N3`(`-25 m` 유지로 교차로 중간 이탈 해소) 체감 확인 + 우회전 속도 `25 km/h` 적정성(`m10`).
+3. **고속도로 직진 범프 & 100~130 km/h 주행**: `Friction=0` + `SteerRatioHighSpeedRate=108%`에서 핸들 좌우 진동 해소 여부 및 `M5` 실효 강성(`2500/115`) 과민감 여부 로그(`rlog.zst` PSD) 확인.
+4. **고속도로 IC/JC 진출입(`LC=1/2`) & 연속 턴(`N4b`)**: `TbtBlinker` 1~2회 재무장 제한·하드 취소 보존(`M2`/`M3`) 및 `1,000 m`/`2,000 m` 진출 타이밍 확인.
