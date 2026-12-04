@@ -2,6 +2,15 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN ADASIS v2 ATC, NOO & Safe Auto-Overtake Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v4.5.1 Hotfix (Fix Comma 4 mici UI Onroad Crash — SubMaster KeyError: 0):
+  - FIX #1 (mici/onroad/model_renderer.py):
+      * cereal.messaging.SubMaster implements __getitem__ without __contains__, so `"controlsState" in sm`
+        fell back to sequence indexing (sm[0] -> KeyError: 0) on the first onroad render frame, causing
+        repeated UI crashes (~13s loop) & selfdrived alertDebug commIssue when connected to the car.
+      * Replace `"controlsState" in _sm_m` / `"controlsState" in sm` with
+        `getattr(_sm_m, "valid", {}).get("controlsState", False)` and
+        `getattr(sm, "valid", {}).get("controlsState", False)`.
+
 v4.5 Upgrades (Cluster & HUD Radar Surround Vehicle Enhancement — 3-Mode Safe Backup):
   - FEATURE #8 (CCNC_0x162 / ADRV_0x1ea 6-Slot Radar Object Fill with OFF/Auto/ON Backup):
       * Add live-tunable PatchCanClusterRadarObjects (0: OFF stock backup, 1: Auto fallback fill [default],
@@ -106,7 +115,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.04-ioniq5n-v4.5"
+PATCH_VERSION = "2026.12.04-ioniq5n-v4.5.1"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -2058,9 +2067,9 @@ MMODEL_RENDER_KEY_NEW = """  def _render(self, rect: rl.Rectangle):
     state = self._overlay_state
     _sm_m = getattr(ui_state, "sm", None)
     _active_ll = bool(
-      _sm_m is not None and "controlsState" in _sm_m and _sm_m.valid["controlsState"]
+      _sm_m is not None and getattr(_sm_m, "valid", {}).get("controlsState", False)
       and getattr(_sm_m["controlsState"], "activeLaneLine", False)
-    )  # [IONIQ5N_V44_MODEL_KEY]
+    )  # [IONIQ5N_V451_MODEL_KEY]
     _key = (state.key, _active_ll) if state is not None else None
     self._overlay.draw(rect, self._paint, _key,
                        enabled=state is not None and state.enabled, urgent=state is not None and state.urgent)"""
@@ -2072,9 +2081,9 @@ MMODEL_DRAW_PATH_OLD = """      # Blend throttle/no throttle colors based on tra
       blend_factor = round(self._blend_filter.x * 100) / 100
       blended_colors = self._blend_colors(NO_THROTTLE_COLORS, THROTTLE_COLORS, blend_factor)"""
 
-MMODEL_DRAW_PATH_NEW = """      # Blend throttle/no throttle colors based on transition (Lane=Cyan-Blue, Laneless=Green)  # [IONIQ5N_V44_LANE_PATH]
+MMODEL_DRAW_PATH_NEW = """      # Blend throttle/no throttle colors based on transition (Lane=Cyan-Blue, Laneless=Green)  # [IONIQ5N_V451_LANE_PATH]
       _active_ll = bool(
-        "controlsState" in sm and sm.valid["controlsState"]
+        getattr(sm, "valid", {}).get("controlsState", False)
         and getattr(sm["controlsState"], "activeLaneLine", False)
       )
       blend_factor = round(self._blend_filter.x * 100) / 100
@@ -2910,9 +2919,9 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 repo / "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",
                 [
                     ("mici_model:lane_path_cols", lambda t: insert_after(t, MMODEL_LANE_PATH_COLORS_ANCHOR, MMODEL_LANE_PATH_COLORS_ADD, "[IONIQ5N_V44_LANE_PATH_COLORS]")),
-                    ("mici_model:render_key", lambda t: replace_once(t, MMODEL_RENDER_KEY_OLD, MMODEL_RENDER_KEY_NEW, "[IONIQ5N_V44_MODEL_KEY]")),
+                    ("mici_model:render_key", lambda t: replace_once(t, MMODEL_RENDER_KEY_OLD, MMODEL_RENDER_KEY_NEW, "[IONIQ5N_V451_MODEL_KEY]")),
                     ("mici_model:lane_colors", lambda t: replace_once(t, MMODEL_LANE_COLOR_OLD, MMODEL_LANE_COLOR_NEW, "[IONIQ5N_V42_LANE_COLOR]")),
-                    ("mici_model:draw_path_ll", lambda t: replace_once(t, MMODEL_DRAW_PATH_OLD, MMODEL_DRAW_PATH_NEW, "[IONIQ5N_V44_LANE_PATH]")),
+                    ("mici_model:draw_path_ll", lambda t: replace_once(t, MMODEL_DRAW_PATH_OLD, MMODEL_DRAW_PATH_NEW, "[IONIQ5N_V451_LANE_PATH]")),
                 ],
             ),
             (
