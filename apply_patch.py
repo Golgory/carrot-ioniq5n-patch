@@ -144,9 +144,14 @@ import re
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.05-ioniq5n-v4.7"
+PATCH_VERSION = "2026.12.05-ioniq5n-v4.8"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
+
+REVERT_EXTRA_REL_FILES = [
+    "opendbc_repo/opendbc/dbc/hyundai_canfd_corner_radar_180_generated.dbc",
+    "opendbc_repo/opendbc/dbc/hyundai_canfd_corner_radar_235_generated.dbc",
+]
 
 PATCHED_REL_FILES = [
     "openpilot/selfdrive/carrot/server/features/tools/actions.py",
@@ -499,18 +504,6 @@ PATCH_SETTING_PARAMS = [
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
     },
     {
-        "group": "조향튜닝", "egroup": "LAT", "cgroup": "转向",
-        "name": "SteerRatioHighSpeedRate",
-        "title": "고속 SR 배율(100)",
-        "descr": "40km/h 이상부터 150km/h까지 선형적으로 SR 배율 적용\n(100: 변화 없음, 예: 120 → 95km/h 1.1배, 150km/h 1.2배)",
-        "etitle": "High-Speed SR Ratio(100)",
-        "edescr": "Linearly apply SR multiplier from 40 km/h to 150 km/h\n(100: no change, e.g. 120 -> 1.1x at 95 km/h, 1.2x at 150 km/h)",
-        "ctitle": "高速 SR 倍率(100)",
-        "cdescr": "从 40km/h 到 150km/h 线性应用 SR 倍率\n(100: 无变化，例: 120 → 95km/h 1.1倍，150km/h 1.2倍)",
-        "min": 50, "max": 150, "default": 100, "unit": 1,
-        "display_unit": "percent",
-    },
-    {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanOvertakeMinSpeed",
         "title": "자동 추월 최소 주행 속도(70km/h)",
@@ -588,18 +581,6 @@ PATCH_SETTING_PARAMS = [
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
     },
     {
-        "group": "조향튜닝", "egroup": "LAT", "cgroup": "转向",
-        "name": "SteerRatioHighSpeedRate",
-        "title": "고속 SR 배율(100)",
-        "descr": "40km/h 이상부터 150km/h까지 선형적으로 SR 배율 적용\n(100: 변화 없음, 예: 120 → 95km/h 1.1배, 150km/h 1.2배)",
-        "etitle": "High-Speed SR Ratio(100)",
-        "edescr": "Linearly apply SR multiplier from 40 km/h to 150 km/h\n(100: no change, e.g. 120 -> 1.1x at 95 km/h, 1.2x at 150 km/h)",
-        "ctitle": "高速 SR 倍率(100)",
-        "cdescr": "从 40km/h 到 150km/h 线性应用 SR 倍率\n(100: 无变化，例: 120 → 95km/h 1.1倍，150km/h 1.2倍)",
-        "min": 50, "max": 150, "default": 100, "unit": 1,
-        "display_unit": "percent",
-    },
-    {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanClusterRadarObjects",
         "title": "클러스터·HUD 레이더 주변차량 보강",
@@ -625,18 +606,6 @@ PATCH_SETTING_PARAMS = [
         "ctitle": "清理Comma 4波浪背景并对齐数字与车道标",
         "cdescr": "移除Comma 4底部波浪底图，梳理车速与限速标签排版，并显示左右车道线类型标。",
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
-    },
-    {
-        "group": "조향튜닝", "egroup": "LAT", "cgroup": "转向",
-        "name": "SteerRatioHighSpeedRate",
-        "title": "고속 SR 배율(100)",
-        "descr": "40km/h 이상부터 150km/h까지 선형적으로 SR 배율 적용\n(100: 변화 없음, 예: 120 → 95km/h 1.1배, 150km/h 1.2배)",
-        "etitle": "High-Speed SR Ratio(100)",
-        "edescr": "Linearly apply SR multiplier from 40 km/h to 150 km/h\n(100: no change, e.g. 120 -> 1.1x at 95 km/h, 1.2x at 150 km/h)",
-        "ctitle": "高速 SR 倍率(100)",
-        "cdescr": "从 40km/h 到 150km/h 线性应用 SR 倍率\n(100: 无变化，例: 120 → 95km/h 1.1倍，150km/h 1.2倍)",
-        "min": 50, "max": 150, "default": 100, "unit": 1,
-        "display_unit": "percent",
     },
 ]
 
@@ -1263,10 +1232,14 @@ DH_IMPORT_GAP_OLD = "from openpilot.selfdrive.controls.lib.desire_lib.atc_gap im
 DH_IMPORT_GAP_NEW = "from openpilot.selfdrive.controls.lib.desire_lib.atc_gap import right_front_clear, left_front_clear, side_front_clear  # [IONIQ5N_V4_DH_GAP]"
 
 DH_INIT_OLD = "    self.tbt_lane_signal = False"
-DH_INIT_NEW = """    self.tbt_lane_signal = False  # [IONIQ5N_V4_DH_INIT]
+DH_INIT_NEW = """    self.tbt_lane_signal = False  # [IONIQ5N_V48_DH_INIT]
     self.tbt_lane_signal_dir = BLINKER_NONE
     self.tbt_lamp_lit_dir = BLINKER_NONE
     self.tbt_lamp_lit_since = 0.0
+    self._tbt_admitted = False
+    self._turn_peak_steer = 0.0
+    self._turn_yaw_accum = 0.0
+    self._turn_end_confirm = 0
     self.patchCanLeftAtcAutoLc = True
     self.patchCanSideSafeGapSec = 0.9
     self.patchCanKickEnabled = False"""
@@ -1312,11 +1285,26 @@ DH_TURN_HOLD_OLD = """    if maneuver_type == "turn" and abs(carstate.steeringAn
       self.turn_disable_count = int(10.0 / DT_MDL)
     else:
       self.turn_disable_count = max(0, self.turn_disable_count - 1)"""
-DH_TURN_HOLD_NEW = """    if maneuver_type == "turn" and abs(carstate.steeringAngleDeg) > 125 and orientation_rate_future < orientation_rate * 0.65:  # [IONIQ5N_V46_TURN_HOLD]
+DH_TURN_HOLD_NEW = """    _steer_abs = abs(float(getattr(carstate, "steeringAngleDeg", 0.0)))  # [IONIQ5N_V48_TURN_HOLD]
+    if maneuver_type == "turn":
+      self._turn_peak_steer = max(getattr(self, "_turn_peak_steer", 0.0), _steer_abs)
+      _yr0 = abs(float(modeldata.orientationRate.z[0])) if len(modeldata.orientationRate.z) > 0 else 0.0
+      if math.isfinite(_yr0):
+        self._turn_yaw_accum = getattr(self, "_turn_yaw_accum", 0.0) + _yr0 * DT_MDL
+    else:
+      self._turn_peak_steer = 0.0
+      self._turn_yaw_accum = 0.0
+    _yaw_done = (self._turn_yaw_accum >= 1.1345 and self._turn_peak_steer >= 55.0 and
+                 _steer_abs <= max(45.0, self._turn_peak_steer * 0.65) and
+                 orientation_rate_future < orientation_rate * 0.70)
+    _peak_unwind = (self._turn_peak_steer >= 80.0 and
+                    _steer_abs <= self._turn_peak_steer * 0.70 and
+                    orientation_rate_future < orientation_rate * 0.65)
+    if maneuver_type == "turn" and (_yaw_done or _peak_unwind):
       self._turn_end_confirm = getattr(self, "_turn_end_confirm", 0) + 1
     else:
       self._turn_end_confirm = 0
-    if self._turn_end_confirm >= int(0.35 / DT_MDL):
+    if self._turn_end_confirm >= round(0.35 / DT_MDL):
       self.turn_disable_count = int(6.0 / DT_MDL)
     else:
       self.turn_disable_count = max(0, self.turn_disable_count - 1)"""
@@ -1326,7 +1314,8 @@ DH_TBT_ADMIT_OLD = """    if (self.tbt_lane_signal and valid and lamps == BLINKE
         not carstate.steeringPressed and not getattr(carstate, 'blinkerLever', 0) and
         getattr(carstate, 'turnSignalDriverValid', False) and getattr(carstate, 'turnSignalDriverDirection', 0) == 0):
       st = BLINKER_RIGHT"""
-DH_TBT_ADMIT_NEW = """    _now_sig = time.monotonic()  # [IONIQ5N_V4_PRE_SIGNAL]
+DH_TBT_ADMIT_NEW = """    _now_sig = time.monotonic()  # [IONIQ5N_V48_PRE_SIGNAL]
+    self._tbt_admitted = False
     if lamps in (BLINKER_LEFT, BLINKER_RIGHT):
       if self.tbt_lamp_lit_dir != lamps:
         self.tbt_lamp_lit_dir = lamps
@@ -1340,7 +1329,8 @@ DH_TBT_ADMIT_NEW = """    _now_sig = time.monotonic()  # [IONIQ5N_V4_PRE_SIGNAL]
         getattr(carstate, 'turnSignalDriverValid', False) and getattr(carstate, 'turnSignalDriverDirection', 0) == 0):
       # Require visible physical blinker pre-signal (>= 1.0s) before admitting auto lane change steering!
       if self.tbt_lamp_lit_dir == self.tbt_lane_signal_dir and self.tbt_lamp_lit_since > 0.0 and (_now_sig - self.tbt_lamp_lit_since) >= 1.0:
-        st = self.tbt_lane_signal_dir"""
+        st = self.tbt_lane_signal_dir
+        self._tbt_admitted = True"""
 
 DH_MANUAL_LEFT_OLD = """    atc_lane_change_manual_only = (
       atc_lane_change_requested and
@@ -1368,7 +1358,7 @@ DH_DASHED_CLEAR_OLD = """    atc_dashed_clear = (
       not getattr(carstate, 'rightBlindspot', True) and getattr(carstate, 'tbtRearInputsAvailable', False) and
       not getattr(carstate, 'tbtRightRearBlocked', True) and right_front_clear(radarState)
     )"""
-DH_DASHED_CLEAR_NEW = """    _is_left_atc = self.atc_type in ('fork left', 'atc left')  # [IONIQ5N_V46_SAFE_GATE]
+DH_DASHED_CLEAR_NEW = """    _is_left_atc = self.atc_type in ('fork left', 'atc left')  # [IONIQ5N_V48_SAFE_GATE]
     _side_name = 'left' if _is_left_atc else 'right'
     _rear_blk = getattr(carstate, 'tbtLeftRearBlocked', True) if _is_left_atc else getattr(carstate, 'tbtRightRearBlocked', True)
     _bsd_now = getattr(carstate, 'leftBlindspot', True) if _is_left_atc else getattr(carstate, 'rightBlindspot', True)
@@ -1381,8 +1371,9 @@ DH_DASHED_CLEAR_NEW = """    _is_left_atc = self.atc_type in ('fork left', 'atc 
       self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange) and
       (self._is_last_lane(side) or side.lane_line_info_raw not in (10, 15, 30, 35))
     )
+    _manual_driver_enabled = driver_enabled and not getattr(self, "_tbt_admitted", False)
     _atc_wrong_lane_turn = (
-      not driver_enabled and self.atc_type in ('turn left', 'turn right') and side is not None and
+      not _manual_driver_enabled and self.atc_type in ('turn left', 'turn right') and side is not None and
       self.turn_direction == TurnDirection.none and
       v_ego > (35.0 / 3.6) and side.lane_line_info_raw in (10, 15, 30, 35) and
       side.lane_change_available and side.lane_width >= 2.6
@@ -1423,7 +1414,7 @@ DH_SEAL_BYPASS_NEW = """              # [IONIQ5N_V4_NO_BYPASS] Never allow pure 
 # 13. tools/jetlink/blink_tbt.py (v4: Symmetric L+R TBT Blinker + Safe Highway Auto-Overtake!)
 # ---------------------------------------------------------------------------
 BLINK_TBT_FULL = '''"""TBT (Left & Right) + Safe Highway Auto-Overtake physical SPAS indicator controller."""
-# [IONIQ5N_V46_BLINK_TBT]
+# [IONIQ5N_V48_BLINK_TBT]
 import math
 from openpilot.common.atc_params import RIGHT_LANE_CHANGE_MAX_M
 from openpilot.selfdrive.controls.lib.desire_lib.constants import LANE_CHANGE_SPEED_MIN
@@ -1439,7 +1430,10 @@ REPEAT_DELAY_SEC = 2.0
 START_TIMEOUT_SEC = 5.0
 MANEUVER_TIMEOUT_SEC = 15.0
 DRIVER_REARM_SEC = 4.0
+SOFT_REARM_MAX = 2
+DRIVER_TOUCH_REARM_MAX = 3
 GEOM_FLICKER_GRACE_SEC = 0.20
+GEOM_FLICKER_BUDGET_SEC = 0.25
 TBT_DISTANCE_MAX_M = 250.0
 INDICATOR_SPEED_MIN = 10 / 3.6
 
@@ -1502,8 +1496,12 @@ def side_geometry_ok(cs, model, side):
 
 
 def side_hard_safety_ok(cs, side):
-  """Check hard safety gates (BSD, rear radar, dashed line) that must NEVER use flicker grace."""
+  """Check hard vehicle & safety gates (BSD, rear radar, dashed line, CAN/fault/gear/speed) that NEVER use flicker grace."""
   try:
+    if not (math.isfinite(cs.vEgo) and cs.vEgo >= INDICATOR_SPEED_MIN and
+            str(cs.gearShifter) == 'drive' and cs.canValid and not cs.trailerConnected and
+            not cs.steeringPressed and not cs.steerFaultTemporary and not cs.steerFaultPermanent):
+      return False
     if side == 'left':
       return (not getattr(cs, 'leftBlindspot', True) and not getattr(cs, 'tbtLeftRearBlocked', True) and
               getattr(cs, 'tbtRearInputsAvailable', False) and cs.leftLaneLine in (10, 15, 30, 35))
@@ -1534,34 +1532,50 @@ class TbtBlinker:
     self.phase = 'idle'
     self.ready_since = None
     self.geom_drop_since = None
+    self.geom_drop_total = 0.0
     self.started = 0.0
     self.completed = 0.0
     self.cancelled_at = 0.0
     self.cancelled_hard = False
+    self.cancel_reason = ''
+    self.soft_rearm_count = 0
+    self.driver_rearm_count = 0
     self.last_distance = None
     self.last_time = None
     self.reason = 'idle'
     self.display_only = False
     self.side = 'right'
 
+  def _reset_maneuver(self, reason):
+    self.phase, self.ready_since, self.geom_drop_since, self.last_distance = 'idle', None, None, None
+    self.geom_drop_total = 0.0
+    self.cancelled_hard = False
+    self.cancel_reason = ''
+    self.soft_rearm_count = 0
+    self.driver_rearm_count = 0
+    self.reason = reason
+
   def cancel(self, reason, now=0.0, hard=False):
+    was_hard = (self.phase == 'cancelled' and self.cancelled_hard)
     self.phase, self.ready_since, self.geom_drop_since, self.reason = 'cancelled', None, None, reason
+    self.geom_drop_total = 0.0
     self.cancelled_at = now
-    self.cancelled_hard = bool(hard)
+    self.cancelled_hard = bool(hard) or was_hard
+    self.cancel_reason = reason
     return None
 
   def update(self, now, *, enabled, valid, cs, model, nav, manual=False, busy=False,
              front_clear=False, front_clear_left=False, left_enabled=False,
              distance_limit=TBT_DISTANCE_MAX_M):
-    gap = self.last_time is not None and not 0 <= now - self.last_time <= .35
+    prev_time = self.last_time
+    gap = prev_time is not None and not 0 <= now - prev_time <= .35
+    dt = max(0.0, min(0.35, now - prev_time)) if (prev_time is not None and not gap) else 0.05
     self.last_time = now
     if not enabled or not math.isfinite(distance_limit) or not 0 < distance_limit <= RIGHT_LANE_CHANGE_MAX_M:
-      self.phase, self.ready_since, self.geom_drop_since, self.last_distance = 'idle', None, None, None
-      self.cancelled_hard = False
-      self.reason = 'disabled'
+      self._reset_maneuver('disabled')
       return None
     if not valid or gap:
-      self.ready_since, self.geom_drop_since = None, None
+      self.ready_since, self.geom_drop_since, self.geom_drop_total = None, None, 0.0
       return self.cancel('inputs', now, hard=False) if self.phase in ('waiting', 'changing', 'finishing') else None
 
     distance = nav.xDistToTurn
@@ -1572,20 +1586,15 @@ class TbtBlinker:
       req_side = 'left'
       side_front_ok = front_clear_left
     else:
-      self.phase, self.ready_since, self.geom_drop_since, self.last_distance = 'idle', None, None, None
-      self.cancelled_hard = False
-      self.reason = 'route'
+      self._reset_maneuver('route')
       return None
 
     if not math.isfinite(distance) or distance <= 0 or distance > distance_limit:
-      self.phase, self.ready_since, self.geom_drop_since, self.last_distance = 'idle', None, None, None
-      self.cancelled_hard = False
-      self.reason = 'route'
+      self._reset_maneuver('route')
       return None
     if req_side != self.side and self.phase in ('idle', 'cancelled', 'cooldown'):
       self.side = req_side
-      self.phase, self.ready_since, self.geom_drop_since, self.last_distance = 'idle', None, None, None
-      self.cancelled_hard = False
+      self._reset_maneuver('idle')
     elif req_side != self.side:
       return self.cancel('side_changed', now, hard=False)
 
@@ -1593,16 +1602,19 @@ class TbtBlinker:
       return self.cancel('turn_started', now, hard=True)
     previous, self.last_distance = self.last_distance, distance
     if previous is not None and distance > previous + 30:
-      return self.cancel('route_jump', now, hard=False)
+      if self.phase in ('waiting', 'changing', 'finishing'):
+        return self.cancel('route_jump', now, hard=False)
+      if self.phase == 'idle':
+        self.ready_since, self.geom_drop_since, self.geom_drop_total = None, None, 0.0
     opp_blinker = cs.rightBlinker if self.side == 'left' else cs.leftBlinker
     if manual or opp_blinker:
       if self.phase == 'idle':
-        self.ready_since, self.geom_drop_since, self.reason = None, None, 'driver'
+        self.ready_since, self.geom_drop_since, self.geom_drop_total, self.reason = None, None, 0.0, 'driver'
         return None
       return self.cancel('driver', now, hard=True)
     if cs.steeringPressed:
       if self.phase == 'idle':
-        self.ready_since, self.geom_drop_since, self.reason = None, None, 'driver'
+        self.ready_since, self.geom_drop_since, self.geom_drop_total, self.reason = None, None, 0.0, 'driver'
         return None
       if self.phase == 'cancelled':
         if not self.cancelled_hard:
@@ -1619,7 +1631,17 @@ class TbtBlinker:
         return None
       if now - self.cancelled_at < DRIVER_REARM_SEC:
         return None
-      self.phase, self.ready_since, self.geom_drop_since = 'idle', None, None
+      if self.cancel_reason == 'driver':
+        if self.driver_rearm_count >= DRIVER_TOUCH_REARM_MAX:
+          self.cancelled_hard = True
+          return None
+        self.driver_rearm_count += 1
+      else:
+        if self.soft_rearm_count >= SOFT_REARM_MAX:
+          self.cancelled_hard = True
+          return None
+        self.soft_rearm_count += 1
+      self.phase, self.ready_since, self.geom_drop_since, self.geom_drop_total = 'idle', None, None, 0.0
       self.reason = 'rearmed'
 
     if self.phase in ('waiting', 'changing', 'finishing'):
@@ -1629,10 +1651,13 @@ class TbtBlinker:
         self.phase = 'finishing' if state == 'laneChangeFinishing' else 'changing'
       elif self.phase == 'finishing':
         self.phase, self.completed, self.ready_since, self.geom_drop_since = 'cooldown', now, None, None
+        self.geom_drop_total = 0.0
+        self.soft_rearm_count = 0
+        self.driver_rearm_count = 0
         self.reason = 'completed'
         return None
       elif self.phase == 'changing':
-        return self.cancel('interrupted', now, hard=False)
+        return self.cancel('interrupted', now, hard=True)
       elif now - self.started >= START_TIMEOUT_SEC and not self.display_only:
         return self.cancel('start_timeout', now, hard=False)
       elif not side_front_ok:
@@ -1648,21 +1673,23 @@ class TbtBlinker:
     preparing = (state == 'preLaneChange' and direction == self.side and nav.atcType in expected_atc)
     _side_mask_bit = 1 if self.side == 'left' else 2
     if cs.vEgo >= LANE_CHANGE_SPEED_MIN and (getattr(model.meta, 'indicatorIsolationMask', 0) & _side_mask_bit):
-      self.ready_since, self.geom_drop_since, self.reason = None, None, 'isolation'
+      self.ready_since, self.geom_drop_since, self.geom_drop_total, self.reason = None, None, 0.0, 'isolation'
       return None
     hard_block = (state != 'off' and not preparing) or cs.leftBlinker or cs.rightBlinker or busy or not side_front_ok or not side_hard_safety_ok(cs, self.side)
     if hard_block:
-      self.ready_since, self.geom_drop_since = None, None
+      self.ready_since, self.geom_drop_since, self.geom_drop_total = None, None, 0.0
       self.reason = 'waiting_conditions'
       return None
     if not candidate(cs, model, nav, distance_limit, side=self.side):
-      # Allow brief <= 0.20s outer-line/taper flicker during confirmation without zeroing timer, ONLY when hard safety is OK
+      # Allow brief <= 0.20s outer-line/taper flicker (cumulative budget <= 0.25s) ONLY when hard safety is OK
       if self.ready_since is not None:
         self.geom_drop_since = now if self.geom_drop_since is None else self.geom_drop_since
-        if now - self.geom_drop_since <= GEOM_FLICKER_GRACE_SEC:
+        self.geom_drop_total += dt
+        if (now - self.geom_drop_since <= GEOM_FLICKER_GRACE_SEC and
+            self.geom_drop_total <= GEOM_FLICKER_BUDGET_SEC):
           self.reason = 'confirming'
           return None
-      self.ready_since, self.geom_drop_since = None, None
+      self.ready_since, self.geom_drop_since, self.geom_drop_total = None, None, 0.0
       self.reason = 'waiting_conditions'
       return None
     self.geom_drop_since = None
@@ -1670,6 +1697,7 @@ class TbtBlinker:
     if now - self.ready_since < CONFIRM_SEC:
       self.reason = 'confirming'
       return None
+    self.geom_drop_total = 0.0
     self.phase, self.started, self.reason = 'waiting', now, 'trigger'
     self.display_only = cs.vEgo < LANE_CHANGE_SPEED_MIN
     return ('tbt_display' if self.display_only else 'lane', self.side)
@@ -1877,14 +1905,31 @@ BS_UPDATE_OLD = """    tbt_distance = right_lane_change_distance(params, highway
       if tbt_auto[0] != 'tbt_display' or low_speed_ownership.ready(now, tbt.started, sm['modelV2'].meta,
           record_ownership):
         auto = tbt_auto"""
-BS_UPDATE_NEW = """    _is_hw_now = confirmed_highway(sm, now)  # [IONIQ5N_V46_BS_UPD]
+BS_UPDATE_NEW = """    _is_hw_now = confirmed_highway(sm, now)  # [IONIQ5N_V48_BS_UPD]
     _lc_now = int(getattr(cs, 'vehicleNaviLinkClass', 0))
     _patch_atc_en = bool(_read_param_int(params, 'PatchCanAtcEnable', 1))
     _patch_hw_noo = bool(_read_param_int(params, 'PatchCanHighwayNooEnable', 1))
     _hw_exit_d = max(500, min(2000, _read_param_int(params, 'PatchCanHwExitLcDist', 2000)))
+    _nav_cur = sm['carrotMan'] if auto_fresh else None
+    _ti_cur = int(getattr(_nav_cur, 'xTurnInfo', 0)) if _nav_cur is not None else 0
+    _rlim_cur = float(getattr(_nav_cur, 'nRoadLimitSpeed', 60.0)) if _nav_cur is not None else 60.0
+    _local_fork_d = 160.0 if _rlim_cur <= 30.0 else (
+      160.0 + (_rlim_cur - 30.0) * 2.0 if _rlim_cur <= 50.0 else (
+        200.0 + (_rlim_cur - 50.0) * 3.0 if _rlim_cur <= 100.0 else 350.0
+      )
+    )
     tbt_distance = right_lane_change_distance(params, highway=_is_hw_now)
-    # F-03 fix: Never deadlock when upstream AutoTurnControlRightLaneChange defaults to 0 while PatchCanAtcEnable=1!
-    if _is_hw_now and (_patch_atc_en or _patch_hw_noo):
+    # Align TbtBlinker arming horizon 1:1 with carrot_serv start_fork_dist across all LinkClass & xTurnInfo values
+    if _ti_cur in (1, 2) and _patch_atc_en:
+      tbt_distance = 350.0
+    elif _ti_cur in (3, 4):
+      if _is_hw_now and (_patch_atc_en or _patch_hw_noo):
+        tbt_distance = max(tbt_distance, float(_hw_exit_d))
+      elif _lc_now == 2 and (_patch_atc_en or _patch_hw_noo):
+        tbt_distance = min(1000.0, float(_hw_exit_d))
+      elif not _is_hw_now and _patch_atc_en:
+        tbt_distance = _local_fork_d
+    elif _is_hw_now and (_patch_atc_en or _patch_hw_noo):
       tbt_distance = max(tbt_distance, float(_hw_exit_d))
     elif _lc_now == 2 and (_patch_atc_en or _patch_hw_noo):
       tbt_distance = max(tbt_distance, min(1000.0, float(_hw_exit_d)))
@@ -2716,8 +2761,9 @@ ACTIONS_ADD = '  "patch_git_pull",  # [IONIQ5N_CAN_ATC_NOO_PATCH]'
 DISPATCHER_LOCK_OLD = '  return (action.startswith("git_") and action != "git_log") or action == "rebuild_all" or ('
 DISPATCHER_LOCK_NEW = '  return (action.startswith("git_") and action != "git_log") or action in ("rebuild_all", "patch_git_pull") or (  # [IONIQ5N_REPO_LOCK]'
 
-DISPATCHER_AFTER_GITPULL_ANCHOR = '      jobs.finish(job, ok=rc == 0, result=result)\n      return'
-DISPATCHER_AFTER_GITPULL_NEW = '''      if rc == 0 and os.path.exists("/data/carrot_patch/apply_patch.py"):  # [IONIQ5N_CAN_ATC_NOO_PATCH]
+DISPATCHER_AFTER_GITPULL_ANCHOR = '      result = jobs.result_from_log(job, rc, update_summary=update_summary, summary_key="git_result_pull_done") if update_summary else jobs.result_from_log(job, rc)\n      jobs.finish(job, ok=rc == 0, result=result)\n      return'
+DISPATCHER_AFTER_GITPULL_NEW = '''      result = jobs.result_from_log(job, rc, update_summary=update_summary, summary_key="git_result_pull_done") if update_summary else jobs.result_from_log(job, rc)
+      if rc == 0 and os.path.exists("/data/carrot_patch/apply_patch.py"):  # [IONIQ5N_CAN_ATC_NOO_PATCH]
         jobs.append(job, "\\n$ re-applying Ioniq5N patch after git pull...\\n")
         rc_chk = await jobs.stream_exec(job, ["python3", "/data/carrot_patch/apply_patch.py", "--repo", repo_dir, "--check"], cwd=repo_dir, timeout=45)
         if rc_chk == 0:
@@ -2978,15 +3024,35 @@ def patch_carrot_settings_json(text: str) -> tuple[str, str]:
     _insert_hs_sr(menu)
 
     params = data.setdefault("params", [])
+    patch_names = {item["name"] for item in PATCH_SETTING_PARAMS}
+    seen_patch: set[str] = set()
+    deduped_params = []
+    for p in params:
+        nm = p.get("name")
+        if nm in patch_names:
+            if nm in seen_patch:
+                changed = True
+                continue
+            seen_patch.add(nm)
+        deduped_params.append(p)
+    if len(deduped_params) != len(params):
+        params[:] = deduped_params
+
     by_name = {p.get("name"): idx for idx, p in enumerate(params) if p.get("name")}
     for item in PATCH_SETTING_PARAMS:
         nm = item["name"]
         if nm not in by_name:
             params.append(item)
+            by_name[nm] = len(params) - 1
             changed = True
         elif params[by_name[nm]] != item:
             params[by_name[nm]] = item
             changed = True
+
+    all_names = [p.get("name") for p in params if p.get("name")]
+    if len(all_names) != len(set(all_names)):
+        dups = sorted({n for n in all_names if all_names.count(n) > 1})
+        raise RuntimeError(f"Duplicate param names in carrot_settings.json: {dups}")
 
     if not changed:
         return text, "already"
@@ -3126,26 +3192,26 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 [
                     ("desire:imp_tbt", lambda t: replace_once(t, DH_IMPORT_TBT_OLD, DH_IMPORT_TBT_NEW, "[IONIQ5N_V4_DH_IMPORT]")),
                     ("desire:imp_gap", lambda t: replace_once(t, DH_IMPORT_GAP_OLD, DH_IMPORT_GAP_NEW, "[IONIQ5N_V4_DH_GAP]")),
-                    ("desire:init", lambda t: replace_once(t, DH_INIT_OLD, DH_INIT_NEW, "[IONIQ5N_V4_DH_INIT]")),
+                    ("desire:init", lambda t: replace_once(t, DH_INIT_OLD, DH_INIT_NEW, "[IONIQ5N_V48_DH_INIT]")),
                     ("desire:params_tbt", lambda t: replace_once(t, DH_PARAMS_TBT_OLD, DH_PARAMS_TBT_NEW, "[IONIQ5N_V4_DH_TBT]")),
                     ("desire:params_100", lambda t: insert_after(t, DH_PARAMS_100_ANCHOR, DH_PARAMS_100_ADD, "[IONIQ5N_V4_DH_PARAMS]")),
-                    ("desire:turn_hold_125d", lambda t: replace_once(t, DH_TURN_HOLD_OLD, DH_TURN_HOLD_NEW, "[IONIQ5N_V46_TURN_HOLD]")),
-                    ("desire:pre_signal_1.0s", lambda t: replace_once(t, DH_TBT_ADMIT_OLD, DH_TBT_ADMIT_NEW, "[IONIQ5N_V4_PRE_SIGNAL]")),
+                    ("desire:turn_hold_yaw", lambda t: replace_once(t, DH_TURN_HOLD_OLD, DH_TURN_HOLD_NEW, "[IONIQ5N_V48_TURN_HOLD]")),
+                    ("desire:pre_signal_1.0s", lambda t: replace_once(t, DH_TBT_ADMIT_OLD, DH_TBT_ADMIT_NEW, "[IONIQ5N_V48_PRE_SIGNAL]")),
                     ("desire:left_auto_lc", lambda t: replace_once(t, DH_MANUAL_LEFT_OLD, DH_MANUAL_LEFT_NEW, "[IONIQ5N_V4_LEFT_AUTO]")),
-                    ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V46_SAFE_GATE]")),
+                    ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V48_SAFE_GATE]")),
                     ("desire:seal_bypass", lambda t: replace_once(t, DH_SEAL_BYPASS_OLD, DH_SEAL_BYPASS_NEW, "[IONIQ5N_V4_NO_BYPASS]")),
                 ],
             ),
             (
                 repo / "tools/jetlink/blink_tbt.py",
-                [("blink_tbt:lr+overtake", lambda t: replace_whole(t, BLINK_TBT_FULL, "[IONIQ5N_V46_BLINK_TBT]"))],
+                [("blink_tbt:lr+overtake", lambda t: replace_whole(t, BLINK_TBT_FULL, "[IONIQ5N_V48_BLINK_TBT]"))],
             ),
             (
                 repo / "tools/jetlink/blink_source.py",
                 [
                     ("blink_src:imp", lambda t: replace_once(t, BS_IMPORT_OLD, BS_IMPORT_NEW, "[IONIQ5N_V4_BS_IMP]")),
                     ("blink_src:init", lambda t: replace_once(t, BS_INIT_OLD, BS_INIT_NEW, "[IONIQ5N_V4_BS_INIT]")),
-                    ("blink_src:update", lambda t: replace_once(t, BS_UPDATE_OLD, BS_UPDATE_NEW, "[IONIQ5N_V46_BS_UPD]")),
+                    ("blink_src:update", lambda t: replace_once(t, BS_UPDATE_OLD, BS_UPDATE_NEW, "[IONIQ5N_V48_BS_UPD]")),
                     ("blink_src:lease_lr", lambda t: replace_once(t, BS_LEASE_OLD, BS_LEASE_NEW, "[IONIQ5N_V4_LEASE_LR]")),
                 ],
             ),
@@ -3225,7 +3291,7 @@ def main() -> int:
     args = ap.parse_args()
     repo = Path(args.repo)
     if args.revert:
-        existing = [rel for rel in PATCHED_REL_FILES if (repo / rel).exists()]
+        existing = [rel for rel in (*PATCHED_REL_FILES, *REVERT_EXTRA_REL_FILES) if (repo / rel).exists()]
         if existing:
             subprocess.run(["git", "checkout", "--", *existing], cwd=str(repo), check=True)
         js_p = repo / "openpilot/selfdrive/carrot/web/js/patch_pull.js"

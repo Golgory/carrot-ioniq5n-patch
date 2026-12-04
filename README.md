@@ -11,10 +11,15 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v4.7`)
+## 포함 패치 내역 (`v4.8`)
+- **`v4.8` 독립 감사 지적 결함 일괄 보강 (`apply_patch.py`, `blink_tbt.py`, `blink_source.py`, `desire_helper.py`, `dispatcher.py`)**:
+  - **설정 JSON 중복 제거 및 스키마 고유성 검증 (`M1`)**: `SteerRatioHighSpeedRate` 4회 중복 주입 결함 제거, `by_name` 즉시 갱신, 기존 기기 중복 항목 자동 정리(self-healing) 및 `--check` 시 전체 파라미터 이름 고유성 검증 강제
+  - **`TbtBlinker` 하드 취소 보존·재시도 예산·누적 유예 예산 (`M2`, `M3`, `m1`)**: `route_jump`가 운전자의 강제 거부(`hard=True`)를 소프트 취소로 덮어쓰지 못하도록 차단하고 활성 단계에서만 반응, 차선변경 중단(`interrupted`) 즉시 하드 취소 및 소프트 재무장 횟수 상한(분기당 최대 2회 / 핸들 터치 최대 3회) 적용, 지오메트리 순간 드롭 유예에 누적 예산(`0.25s/1.0s`) 추가 및 `canValid/steerFault/gear/vEgo`를 하드 안전 게이트로 승격
+  - **90° 턴 해제 헤딩·피크 복귀 기반 보강 (`M4`, `m2`, `m3`)**: 단순 `125°` 고정 임계를 **누적 요각(`≥ 65°` = `1.1345 rad`) + 피크 대비 조향 복귀(`≤ 65~70%`) + 미래 요레이트 감소(`round(0.35/DT_MDL) = 7프레임`)**로 개선해 회전 중 조기 이탈을 막으면서도 넓은 90° 교차로(`76~120°`) 탈출 후 턴 욕구 고착을 방지; TBT 자동 깜박이(`_tbt_admitted`)가 `_atc_wrong_lane_turn` 가드를 우회하지 못하도록 차단(운전자 수동 레버는 유지)
+  - **ATC ↔ `TbtBlinker` 거리 기준 1:1 정합 (`m4`) & 패키징 보강 (`m6`, `m7`)**: `blink_source.py`의 회전(`xTurnInfo 1,2`: 350m)·분기(`LC=1`: 2000m, `LC=2`: 1000m, 일반도로: `160~350m`) 거리를 `carrot_serv.py`와 완전 일치시키고, `dispatcher.py` 앵커 고유화 및 `--revert` 시 생성 코너레이더 DBC 2개 정리 추가
 - **`v4.7` 고속 SR 배율 옵션 추가 (`SteerRatioHighSpeedRate`, `steer_ratio.py`, `controlsd.py`)**:
   - 당근웹 **조향 → 조향감 (`STEER_FEEL`)**에 **`고속 SR 배율(100)`** (`SteerRatioHighSpeedRate`, `50~150%`, 기본 `100%`) 옵션 추가
-  - `40 km/h` 이상부터 `150 km/h`까지 선형적으로 SR 배율 적용 (`100%`: 변화 없음, 예: `120%` → `95 km/h` 1.1배 / `150 km/h` 1.2배, `108%` → `95 km/h` 1.04배 / `150 km/h` 1.08배) — 저속 회전 응답성은 유지하면서 고속 직진 안정성 강화
+  - `40 km/h` 이상부터 `150 km/h`까지 선형적으로 SR 배율 적용 (`100%`: 변화 없음, 예: `120%` → `95 km/h` 1.1배 / `150 km/h` 1.2배, `108%` → `95 km/h` 1.04배 / `150 km/h` 1.08배) — 토크 제어기에서 `>100%` 설정 시 고속 직진 피드백 강성(`∝ 1/sR`)을 완화(-4~-7%)하는 동시에 지속 커브의 평형 조향각 요구량을 +4~+8% 보강(낮은 `CustomSR`의 고속 언더스티어 편향 완화)
 - **`v4.6` 주행 개선 (`blink_tbt.py`, `blink_source.py`, `carrot_serv.py`, `desire_helper.py`)**:
   - **고속도로 감속/합류 차선 진입 보강**: 야간 감속차로 가드레일 구간(`edgeR=2.8~3.0m`, `laneWidth=2.40~2.48m`)에서 진입이 거부되던 임계를 `edge >= 2.65m` · `laneWidth > 2.35m`로 현실화하고, 0.20초 지오메트리 순간 드롭 그레이스 추가(BSD·후방·점선·전방 레이더 핵심 안전 게이트 100% 유지)
   - **`LinkClass=2`(고속화도로·IC/JC 연결로) 조기 차선변경 1,000m & 국도 좌/우회전 350m 확대**: 신호등 감지는 `LC=1`에서만 중단하도록 안전을 지키면서, IC/JC 램프 합류·진출 차선변경은 1,000m 전부터, 국도 턴 차로 확보 이동은 350m 전부터 시작
