@@ -11,7 +11,20 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v4.9`)
+## 포함 패치 내역 (`v5.0`)
+- **`v5.0` 교차로 감속·90° 턴 궤적·좌/우 TBT 배너 & `mici` HUD 비중첩 개선 (`carrot_serv.py`, `carrot_man.py`, `desire_helper.py`, `blink_display.py`, `indicator_display.py`, `blink_source.py`, `blink_tbt.py`, `hud_renderer.py`)**:
+  - **좌/우 TBT 안내 문구 정상화 & 정지 중 배너 정리 & `mici` HUD 비중첩 (Design A)**:
+    - `blink_display.py`와 `indicator_display.py`에서 좌회전 시에도 `'우 · TBT 우측 · 준비 / 우측 BSD 감지'`로 고정 출력되던 결함을 수정해 좌/우 동적 방향(`'TBT 차선'`, `'좌측 BSD 감지'` / `'우측 BSD 감지'`)과 좌전방 레이더(`front_clear_left`)를 정상 반영(테스트 목 호환 `getattr`/기본값 가드 포함)
+    - `blink_tbt.py`에서 `10 km/h` 미만 정차(신호 대기) 중 TBT 준비 배너가 화면에 잔류하지 않도록 `reason='idle'` 처리
+    - 콤마 4 `mici` 실콘텐츠 캔버스(`476×240`) 기준, 인디케이터 배너를 상단 날짜/온도/SR 및 우측 속도 배지와 겹치지 않는 전용 여백(`x=96, y=66, w=254, size=15`, `share_data`/`ShowDateTime=1` 대응)으로 재배치
+  - **교차로 회전 감속 누락 3중 해소 (Design B)**:
+    - `carrot_serv.py` `_apply_speed_source_gas_floor`에서 동적 턴/커브 소스(`atc`, `atc2`, `vturn`, `route`, `hda_curve`, `hda_ramp`)는 가속 페달을 떼는 즉시 `gas_override_speed = 0`으로 깔끔히 해제해 페달 터치 후 턴 감속이 잠기던 문제 제거(정적 `road` 속도제한 가속 유지 정책은 100% 보존)
+    - `CarrotServ.get_effective_curve_lower_limit(sm)`을 추가해 **`carrot_man.py`(`vturn_speed`)와 `carrot_serv.py`(`vturn`/`route`) 양쪽 모두**에서 교차로 회전 의도(`atcType in ('turn left','turn right')` 또는 `modelV2.meta.desire in ('turnLeft','turnRight')`) 시에만 `45 km/h` 하한을 `AutoTurnControlSpeedTurn`으로 하향(일반 차선변경 중 오감속 차단)
+    - 조향 정점 복원 감속 해제(Apex-Unwind): 피크 조향각 `≥ 60°` 후 `≤ 80%`로 풀리며 미래 요레이트가 동부호로 감소할 때 `"atc"`(`xDistToTurn ≤ 25 m`)와 `"vturn"` 감속만 부드럽게 해제(다음 턴 `"atc2"` 및 S-커브/보행자 재조향 안전 보존)
+  - **90° 교차로 궤적 타이밍 보정 & `TurnPulse` (Design C)**:
+    - 아이오닉 5 N 순정 ADASIS `0x4BF` 교차로 중심 기준 거리 특성을 실주행 로그로 실측해, 순정 CAN 턴 욕구 발동을 하이브리드 게이트(`우 26 m / 좌 25 m` 보장 폴백 + 비전 도로경계 코너 개방 감지 `우 ≤ 44 m / 좌 ≤ 40 m`)로 최적화해 교차로 40~50 m 전 조기 안쪽 꺾임·중앙선 침범 방지
+    - 신호 대기·서행 진입 등 장시간 턴 대기 시 5.5초마다 2프레임(`0.10 s`) `TurnPulse`로 모델 턴 의도를 재점화(`auto_turn_signal` 갱신 이후 실행 + `요각 < 35°`, `|조향| < 45°`, `v_ego > 0.5 m/s` 가드로 깜박이 끊김 및 회전 중 조향 튐 방지)
+  - **패키징 완성도**: `PATCHED_REL_FILES`를 23개 → **26개**로 확장(`blink_display.py`, `indicator_display.py`, `carrot_man.py` 포함)해 `--revert` / `[패치 pull]` 원자성 100% 유지
 - **`v4.9` 카본(`high`) 감사 안전·턴 보강 (`desire_helper.py`, `carstate.py`, `carrot_serv.py`, `blink_tbt.py`)**:
   - **턴 차로 위치 가드 역전·실선 포켓 우회 차단 (`N1`)**: `_atc_wrong_lane_turn`에서 BSD/측면차량 점유 시 `False`로 뒤집히던 `side.lane_change_available` 및 점선 전용 조건을 **기하학적 인접 동방향 차로 존재 여부(`side.lane_line_info_raw // 10 in (1, 3)` + `lane_available or edge_available` + `lane_width >= 2.6`)**로 교체해 차량이 있는 옆 회전 차로나 교차로 직전 30 m 백색 실선 포켓을 가로지르는 고속 오회전을 완전 차단(황색 중앙선 `2x` 제외, 수동 깜박이 유지)
   - **90° 턴 중간 보행자 양보 이탈 방지 (`N2`)**: `_peak_unwind`에 최소 누적 요각 바닥값(`≥ 45°` = `0.7854 rad`) 및 `math.isfinite(_steer_abs)` 가드 추가
