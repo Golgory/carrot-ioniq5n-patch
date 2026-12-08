@@ -11,7 +11,11 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v6.2`)
+## 포함 패치 내역 (`v6.3`)
+- **`v6.3` `claude-opus-5-5` (`high`) 교차 감사 `MAJOR-1` + 경미 2건 보강 (`carrot_serv.py`)**:
+  - **`MAJOR-1` `carrot_man` 온로드 재시작 시 `AttributeError` 크래시 루프 차단**: `get_effective_curve_lower_limit`에서 첫 `update_navi` 호출 전 미초기화 상태일 수 있는 `self.atcType`·`self.autoCurveSpeedLowerLimit`를 안전한 `getattr(self, ..., default)`로 교체(`commIssue` / `SOFT_DISABLE` 원천 차단)
+  - **`Minor #1` 코너 정점(`xDistToTurn <= 0`, `|steer| > 65°`) `TurnPulse`/순간 `desire=none` 중 `vturn` 하한 유지 보강**
+  - **`Minor #2` 포켓 점선 언래치 `0.30 s` 디바운스**: `_early_latched` 상태에서 `21↔10` 차선 코드가 1~2프레임 깜빡일 때 `atcType` 토글·HUD 깜빡임을 방지하고 `0.30 s` 이상 연속 점선 확인 시 깔끔하게 `'atc left'`/`'atc right'`로 언래치
 - **`v6.2` Gemini 4 Carbon (`high`) 재감사 `MAJOR-1b` 수정 (`carrot_serv.py`)**:
   - **교차로 직전(`50~85 m`) 개방 좌/우회전 포켓 차로 자동 언래치**: `85~110 m` 지점에서 황색 중앙선(`21`)·갓길 실선(`11`)으로 조기 턴 깜박이가 래치된 상태에서도 `carState` 점선(`10/15/30/35`)을 상시 감시해 전용 회전 포켓이 열리면 즉시 `_early_latched`를 풀고 `start_turn_dist <= 43 m`로 제한해 `'atc left'`/`'atc right'` 포켓 진입 차선변경이 막힘없이 수행되도록 보완
 - **`v6.1` Gemini 4 Carbon (`high`) 독립 감사 지적 결함 5건 일괄 수정 (`carstate.py`, `carrot_serv.py`, `desire_helper.py`, `apply_patch.py`)**:

@@ -2,6 +2,15 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN ADASIS v2 ATC, NOO & Safe Auto-Overtake Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v6.3 Upgrades (claude-opus-5-5 high cross-audit MAJOR-1 + Minor #1/#2 fixes):
+  - MAJOR-1 (carrot_serv.py): Use safe getattr(self, "atcType", "none") & getattr(self, "autoCurveSpeedLowerLimit", 30)
+    in get_effective_curve_lower_limit so calling vturn_speed before the first update_navi (e.g. carrot_man
+    onroad startup/restart) never raises AttributeError or triggers a commIssue crash loop.
+  - MINOR #1 (carrot_serv.py): Keep in_turn active in get_effective_curve_lower_limit while xDistToTurn <= 0
+    and _unwind_prev_abs > 65 deg even if modelV2.meta.desire momentarily drops (e.g. TurnPulse).
+  - MINOR #2 (carrot_serv.py): Debounce dashed turn-pocket unlatch by 0.30 s (time.monotonic()) when
+    _early_latched is True so 1-2 frame 21<->10 lane-line flicker between 43..85 m does not toggle atcType.
+
 v6.2 Upgrades (Gemini 4 Carbon high re-audit MAJOR-1b fix — Late-Opening Dedicated Turn Pocket Unlatch):
   - MAJOR-1b (carrot_serv.py): Always inspect carState target-side lane line even when _early_latched is True;
     when a dedicated 50-85 m left/right turn pocket opens with a white/blue dashed line (10/15/30/35) after
@@ -210,7 +219,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.08-ioniq5n-v6.2"
+PATCH_VERSION = "2026.12.09-ioniq5n-v6.3"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -1051,7 +1060,7 @@ CARSTATE_TBT_REAR_NEW = """    if self.CP.enableBsm:  # [IONIQ5N_V4_REAR_15M]
 # ---------------------------------------------------------------------------
 CARROT_SERV_FORK_DIST_OLD = """    start_fork_dist = np.interp(self.nRoadLimitSpeed, [30, 50, 100], [160, 200, 350])
     start_turn_dist = np.interp(self.nTBTNextRoadWidth, [5, 10], [43, 60])"""
-CARROT_SERV_FORK_DIST_NEW = """    start_fork_dist = np.interp(self.nRoadLimitSpeed, [30, 50, 100], [160, 200, 350])  # [IONIQ5N_V62_EARLY_TURN_BLINK]
+CARROT_SERV_FORK_DIST_NEW = """    start_fork_dist = np.interp(self.nRoadLimitSpeed, [30, 50, 100], [160, 200, 350])  # [IONIQ5N_V63_EARLY_TURN_BLINK]
     _plc_hw = getattr(self, "_patch_hw_link_class", 0)
     _ext_navi_on = bool(getattr(self, "carrot_navi_active", False))
     _ext_rc = int(getattr(self, "roadcate", 8))
@@ -1065,7 +1074,7 @@ CARROT_SERV_FORK_DIST_NEW = """    start_fork_dist = np.interp(self.nRoadLimitSp
     start_turn_dist = np.interp(self.nTBTNextRoadWidth, [5, 10], [43, 60])
     if x_turn_info in (1, 2):
       # Only expand turn-signal horizon to 85..110 m when ALREADY in the target outermost/innermost lane
-      # (or latched once already in turn phase), AND always unlatch if a dedicated dashed turn pocket opens!
+      # (or latched once already in turn phase), AND unlatch after 0.30s continuous dashed turn pocket!
       _want_turn_type = "turn left" if x_turn_info == 1 else "turn right"
       _early_latched = bool(check_steer and getattr(self, "atcType", "") == _want_turn_type and 0.0 <= float(x_dist_to_turn) <= 115.0)
       _in_target_lane = False
@@ -1075,23 +1084,35 @@ CARROT_SERV_FORK_DIST_NEW = """    start_fork_dist = np.interp(self.nRoadLimitSp
           _cs_t = sm["carState"] if (isinstance(sm, dict) and "carState" in sm) else (sm["carState"] if getattr(sm, "valid", {}).get("carState", False) else None)
           if _cs_t is not None:
             _tl_code = int(getattr(_cs_t, "leftLaneLine" if x_turn_info == 1 else "rightLaneLine", 0))
-            _dashed_pocket_open = (_tl_code in (10, 15, 30, 35))
-            if _dashed_pocket_open:
-              _early_latched = False
-            elif not _early_latched:
-              _adj_lane_open = False
-              if _tl_code // 10 != 2:
-                _md_t = sm["modelV2"] if (isinstance(sm, dict) and "modelV2" in sm) else (sm["modelV2"] if getattr(sm, "valid", {}).get("modelV2", False) else None)
-                if _md_t is None and _tl_code == 0:
-                  _adj_lane_open = True
-                elif _md_t is not None:
-                  _m_meta = getattr(_md_t, "meta", None)
-                  _lc_av = bool(getattr(_m_meta, "laneChangeAvailableLeft" if x_turn_info == 1 else "laneChangeAvailableRight", False)) if _m_meta is not None else False
-                  _llp = getattr(_md_t, "laneLineProbs", None)
-                  _outer_p = float(_llp[0 if x_turn_info == 1 else 3]) if (_llp is not None and len(_llp) > 3) else 0.0
-                  if _lc_av or _outer_p > 0.35:
+            _tl_is_dashed = (_tl_code in (10, 15, 30, 35))
+            if _tl_is_dashed:
+              if _early_latched:
+                _now_d = time.monotonic()
+                _ds_prev = getattr(self, "_patch_dashed_since", None)
+                if _ds_prev is None:
+                  self._patch_dashed_since = _now_d
+                elif (_now_d - _ds_prev) >= 0.30:
+                  _dashed_pocket_open = True
+                  _early_latched = False
+              else:
+                _dashed_pocket_open = True
+            else:
+              if check_steer:
+                self._patch_dashed_since = None
+              if not _early_latched:
+                _adj_lane_open = False
+                if _tl_code // 10 != 2:
+                  _md_t = sm["modelV2"] if (isinstance(sm, dict) and "modelV2" in sm) else (sm["modelV2"] if getattr(sm, "valid", {}).get("modelV2", False) else None)
+                  if _md_t is None and _tl_code == 0:
                     _adj_lane_open = True
-              _in_target_lane = not _adj_lane_open
+                  elif _md_t is not None:
+                    _m_meta = getattr(_md_t, "meta", None)
+                    _lc_av = bool(getattr(_m_meta, "laneChangeAvailableLeft" if x_turn_info == 1 else "laneChangeAvailableRight", False)) if _m_meta is not None else False
+                    _llp = getattr(_md_t, "laneLineProbs", None)
+                    _outer_p = float(_llp[0 if x_turn_info == 1 else 3]) if (_llp is not None and len(_llp) > 3) else 0.0
+                    if _lc_av or _outer_p > 0.35:
+                      _adj_lane_open = True
+                _in_target_lane = not _adj_lane_open
         except Exception:
           _in_target_lane = False
       if _dashed_pocket_open:
@@ -1099,7 +1120,9 @@ CARROT_SERV_FORK_DIST_NEW = """    start_fork_dist = np.interp(self.nRoadLimitSp
       elif _early_latched:
         start_turn_dist = max(float(start_turn_dist), 115.0)
       elif _in_target_lane:
-        start_turn_dist = max(float(start_turn_dist), min(110.0, max(85.0, float(v_ego_kph) / 3.6 * 5.0)))"""
+        start_turn_dist = max(float(start_turn_dist), min(110.0, max(85.0, float(v_ego_kph) / 3.6 * 5.0)))
+    elif check_steer:
+      self._patch_dashed_since = None"""
 
 CARROT_SERV_PAUSE_OLD = "      if 0 <= x_dist_to_turn < atc_start_dist and atc_type in [\"fork left\", \"fork right\"]:"
 CARROT_SERV_PAUSE_NEW = "      if 0 <= x_dist_to_turn < min(atc_start_dist, 400.0) and atc_type in [\"fork left\", \"fork right\"]:  # [IONIQ5N_V4_PAUSE_400M]"
@@ -1193,19 +1216,25 @@ CARROT_SERV_GAS_FLOOR_NEW = """    elif source in ("atc", "hda_atc", "atc2", "vt
       self.gas_pressed_state = False"""
 
 CARROT_SERV_TURN_FLOOR_ANCHOR = "  def _update_tbt(self):"
-CARROT_SERV_TURN_FLOOR_METHOD = """  def get_effective_curve_lower_limit(self, sm=None):  # [IONIQ5N_V61_TURN_FLOOR]
-    base_floor = self.autoCurveSpeedLowerLimit
+CARROT_SERV_TURN_FLOOR_METHOD = """  def get_effective_curve_lower_limit(self, sm=None):  # [IONIQ5N_V63_TURN_FLOOR]
+    base_floor = getattr(self, "autoCurveSpeedLowerLimit", 30)
     if getattr(self, "_unwind_active", False):
       return base_floor
+    _atc = getattr(self, "atcType", "none")
     _td_now = float(getattr(self, "xDistToTurn", 0.0))
+    _steer_prev = float(getattr(self, "_unwind_prev_abs", 0.0))
     _past_turn_node = (
-      self.atcType in ("turn left", "turn right")
+      _atc in ("turn left", "turn right")
       and math.isfinite(_td_now) and _td_now <= 0.0
-      and getattr(self, "_unwind_prev_abs", 0.0) <= 65.0
+      and _steer_prev <= 65.0
     )
     if _past_turn_node:
       return base_floor
-    in_turn = (self.atcType in ("turn left", "turn right") and math.isfinite(_td_now) and 0.0 < _td_now <= 45.0)
+    in_turn = (
+      _atc in ("turn left", "turn right")
+      and math.isfinite(_td_now)
+      and ((0.0 < _td_now <= 45.0) or (_td_now <= 0.0 and _steer_prev > 65.0))
+    )
     if not in_turn and sm is not None:
       try:
         if sm.valid['modelV2'] and str(sm['modelV2'].meta.desire) in ("turnLeft", "turnRight"):
@@ -3578,8 +3607,8 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 repo / "openpilot/selfdrive/carrot/carrot_serv.py",
                 [
                     ("carrot_serv:gas_floor_clean", lambda t: replace_once(t, CARROT_SERV_GAS_FLOOR_OLD, CARROT_SERV_GAS_FLOOR_NEW, "[IONIQ5N_V60_GAS_FLOOR_CLEAN]")),
-                    ("carrot_serv:turn_floor_fn", lambda t: insert_before(t, CARROT_SERV_TURN_FLOOR_ANCHOR, CARROT_SERV_TURN_FLOOR_METHOD, "[IONIQ5N_V61_TURN_FLOOR]")),
-                    ("carrot_serv:hw_2km_fork", lambda t: replace_once(t, CARROT_SERV_FORK_DIST_OLD, CARROT_SERV_FORK_DIST_NEW, "[IONIQ5N_V62_EARLY_TURN_BLINK]")),
+                    ("carrot_serv:turn_floor_fn", lambda t: insert_before(t, CARROT_SERV_TURN_FLOOR_ANCHOR, CARROT_SERV_TURN_FLOOR_METHOD, "[IONIQ5N_V63_TURN_FLOOR]")),
+                    ("carrot_serv:hw_2km_fork", lambda t: replace_once(t, CARROT_SERV_FORK_DIST_OLD, CARROT_SERV_FORK_DIST_NEW, "[IONIQ5N_V63_EARLY_TURN_BLINK]")),
                     ("carrot_serv:pause_400m", lambda t: replace_once(t, CARROT_SERV_PAUSE_OLD, CARROT_SERV_PAUSE_NEW, "[IONIQ5N_V4_PAUSE_400M]")),
                     ("carrot_serv:can_atc_bridge", lambda t: insert_before(t, CARROT_SERV_ANCHOR, CARROT_SERV_BRIDGE, "IONIQ5N_CAN_ATC_NOO_PATCH")),
                     ("carrot_serv:fork_cap", lambda t: insert_after(t, CARROT_SERV_FORK_CAP_ANCHOR, CARROT_SERV_FORK_CAP_ADD, "[IONIQ5N_FORK_CAP]")),
