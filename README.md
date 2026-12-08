@@ -11,7 +11,20 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v5.0`)
+## 포함 패치 내역 (`v6.0`)
+- **`v6.0` 업스트림 `carrot-wip` (`40d6e529`) 리베이스 & 12/8 실주행(`0000048d`·`0000048e`) 개선 (`car.capnp`, `carstate.py`, `carrot_serv.py`, `desire_helper.py`, `tbt_signal.py`, `atc_gap.py`, `blink_source.py`)**:
+  - **업스트림 `40d6e529` 충돌 해소 및 이중 토글 정리**:
+    - 업스트림 PR #610 (`0x2A3` EV4/PV5 24바이트 TBT, `@133~@140`)과 충돌하던 `car.capnp` 커스텀 필드를 **`@141~@147`**로 재배치하고, `carstate.py`/`carrot_serv.py`에서 업스트림 `0x2A3`가 활성일 때 덮어쓰지 않도록 가드 추가
+    - 중복 기능은 더 나은 쪽만 활성 유지하고 나머지는 꺼짐(토글 가능) 상태로 정리: 아이오닉 5 N 순정 ADASIS v2(`PatchCanAtcEnable=1`, `PatchCanLeftAtcAutoLc=1`) 유지, EV4/PV5 전용 업스트림 토글(`VehicleNaviRouteDrive=0`, `AtcPreLaneChange=0`, `VehicleNaviAtcSeparateSettings=0`, `VehicleNaviAtcPreLaneChange=0`)은 OFF 유지
+    - 업스트림 `signal_road_policy.py`가 `navi_motorway` + `carState.naviMotorway` 폴백을 기본 내장함에 따라 커스텀 덮어쓰기를 제거(25개 패치 파일 + `REVERT_EXTRA_REL_FILES` 자동 정리)
+    - 업스트림 `tbt_signal.py`(`bluetooth_lane_direction`), `atc_gap.py`(`target_front_clear`), `blink_source.py`(`stock_atc_settings`, `spas` 인자 제거) 100% 호환 보존
+  - **교차로 회전 방향지시등 조기 점등 (`85~110 m`, `carrot_serv.py`)**:
+    - `update_auto_turn`의 `start_turn_dist`를 `xTurnInfo in (1, 2)` 시 `min(110, max(85, v_ego * 5.0)) m`로 확장해 교차로 약 5초 전부터 물리 SPAS 깜박이 및 안내가 켜지도록 개선(조향 턴 욕구는 `desire_helper.py` 하이브리드 게이트로 별도 제어해 조기 꺾임 방지)
+  - **90° 교차로 턴 유지력 및 궤적 보강 (`desire_helper.py`, PR #608 이식)**:
+    - 순정 CAN 턴 욕구 하이브리드 게이트 폴백을 `우 30 m / 좌 29 m` (`1.6 s` 속도 연동, 리셋 `130 m`)로 미세 조정
+    - 업스트림 PR #608 `turn_done` 로직 이식: 누적 요각 `60°` 도달 이후 1초 앞 계획 요레이트가 `max(현재 40%, 5°/s)` 미만으로 정렬될 때까지(최대 `150°` 상한) `turnLeft`/`turnRight` 욕구를 유지해 90° 회전 중간 이탈 방지
+  - **교차로 탈출 재가속 지연 해소 (`carrot_serv.py`)**:
+    - `get_effective_curve_lower_limit`를 `0 < xDistToTurn <= 45 m` 진입 구간으로 엄격 한정(`xDistToTurn <= 0 m` 즉시 해제)하고, 교차로 중심 통과(`<= 0 m`) 또는 조향 복원(Apex-Unwind) 시 `vturn`/`atc`/`hda_atc` 속도 제한을 즉시 풀어 부드럽고 경쾌한 탈출 가속 확보
 - **`v5.0` 교차로 감속·90° 턴 궤적·좌/우 TBT 배너 & `mici` HUD 비중첩 개선 (`carrot_serv.py`, `carrot_man.py`, `desire_helper.py`, `blink_display.py`, `indicator_display.py`, `blink_source.py`, `blink_tbt.py`, `hud_renderer.py`)**:
   - **좌/우 TBT 안내 문구 정상화 & 정지 중 배너 정리 & `mici` HUD 비중첩 (Design A)**:
     - `blink_display.py`와 `indicator_display.py`에서 좌회전 시에도 `'우 · TBT 우측 · 준비 / 우측 BSD 감지'`로 고정 출력되던 결함을 수정해 좌/우 동적 방향(`'TBT 차선'`, `'좌측 BSD 감지'` / `'우측 BSD 감지'`)과 좌전방 레이더(`front_clear_left`)를 정상 반영(테스트 목 호환 `getattr`/기본값 가드 포함)
@@ -57,7 +70,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch
   - 이미 끝차로(`_is_last_lane`)이거나 실선/황색선 구간에서는 순수 ATC `preLaneChange` 화살표 및 알림을 억제해 "화살표는 뜨는데 차가 안 움직이는" 현상 해소(점선/감속차로 진입 시 즉시 자동 재무장)
   - 사전 깜박이 예고 `1.0초` 정합 및 고속도로 분기 기본 상한속도 `PatchCanNooForkMaxSpeed` `80 km/h` 상향
 - `generator/hyundai/hyundai_canfd.dbc` + `hyundai_canfd_generated.dbc`: Ioniq 5 N 고속도로 램프 곡률(`0x4DC`, path=9)·램프 세그먼트(`0x4C1`, 예비) 추가 (scons DBC 재생성 안전 + 동적 `name_to_msg` 가드)
-- `car.capnp`: `CarState` 순정 CAN 회전/분기/목적지/좌후방/링크클래스 필드(`@133~@142`) 추가 (업스트림 번호 충돌 자동 사전 검사 포함)
+- `car.capnp`: `CarState` 순정 CAN 회전/분기/목적지/좌후방/링크클래스 필드(`@141~@147`) 추가 (업스트림 `@133~@140` 공존 및 번호 충돌 자동 사전 검사 포함)
 - `params_keys.h` + `carrot_settings.json`: 당근웹 설정 대분류 5번째 탭 **`패치(실험)`** (`PATCH_EXP`), 4개 소그룹 **22개** 실시간 ON/OFF·숫자 제어 항목
   - **순정 CAN ATC (6)**: `PatchCanAtcEnable`, `PatchCanCityTurnEnable`, `PatchCanLeftAtcAutoLc`, `PatchCanTurnMinAngle`, `PatchCanArterialForkAngle`, `PatchCanDestStopEnable`(기본 OFF·안전 비활성화)
   - **고속도로 NOO·램프 (5)**: `PatchCanHighwayNooEnable`, `PatchCanHwExitLcDist`(2000m), `PatchCanRamp4dcEnable`, `PatchCanNooForkMaxSpeed`, `PatchCanNooArmDist`
