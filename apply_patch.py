@@ -2,6 +2,12 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN ADASIS v2 ATC, NOO & Safe Auto-Overtake Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v6.2 Upgrades (Gemini 4 Carbon high re-audit MAJOR-1b fix — Late-Opening Dedicated Turn Pocket Unlatch):
+  - MAJOR-1b (carrot_serv.py): Always inspect carState target-side lane line even when _early_latched is True;
+    when a dedicated 50-85 m left/right turn pocket opens with a white/blue dashed line (10/15/30/35) after
+    ego crossed 85-110 m beside a yellow median (21) or solid curb (11), clear _early_latched and cap
+    start_turn_dist <= 43 m so atcType returns to 'atc left'/'atc right' and enters the pocket seamlessly.
+
 v6.1 Upgrades (Gemini 4 Carbon high zero-trust audit fixes — 1 Critical + 3 Major + 1 Minor):
   - CRITICAL-1 (carstate.py): Pass link_class=link_class into CarState._emit_vehicle_navi_curve (both
     promoted-curve and normal call sites, default link_class=0) to fix 100 Hz card NameError on curves.
@@ -204,7 +210,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.08-ioniq5n-v6.1"
+PATCH_VERSION = "2026.12.08-ioniq5n-v6.2"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -1045,7 +1051,7 @@ CARSTATE_TBT_REAR_NEW = """    if self.CP.enableBsm:  # [IONIQ5N_V4_REAR_15M]
 # ---------------------------------------------------------------------------
 CARROT_SERV_FORK_DIST_OLD = """    start_fork_dist = np.interp(self.nRoadLimitSpeed, [30, 50, 100], [160, 200, 350])
     start_turn_dist = np.interp(self.nTBTNextRoadWidth, [5, 10], [43, 60])"""
-CARROT_SERV_FORK_DIST_NEW = """    start_fork_dist = np.interp(self.nRoadLimitSpeed, [30, 50, 100], [160, 200, 350])  # [IONIQ5N_V61_EARLY_TURN_BLINK]
+CARROT_SERV_FORK_DIST_NEW = """    start_fork_dist = np.interp(self.nRoadLimitSpeed, [30, 50, 100], [160, 200, 350])  # [IONIQ5N_V62_EARLY_TURN_BLINK]
     _plc_hw = getattr(self, "_patch_hw_link_class", 0)
     _ext_navi_on = bool(getattr(self, "carrot_navi_active", False))
     _ext_rc = int(getattr(self, "roadcate", 8))
@@ -1059,31 +1065,38 @@ CARROT_SERV_FORK_DIST_NEW = """    start_fork_dist = np.interp(self.nRoadLimitSp
     start_turn_dist = np.interp(self.nTBTNextRoadWidth, [5, 10], [43, 60])
     if x_turn_info in (1, 2):
       # Only expand turn-signal horizon to 85..110 m when ALREADY in the target outermost/innermost lane
-      # (or latched once already in turn phase), so TbtBlinker & pure-ATC turn-pocket LC finish first!
+      # (or latched once already in turn phase), AND always unlatch if a dedicated dashed turn pocket opens!
       _want_turn_type = "turn left" if x_turn_info == 1 else "turn right"
       _early_latched = bool(check_steer and getattr(self, "atcType", "") == _want_turn_type and 0.0 <= float(x_dist_to_turn) <= 115.0)
       _in_target_lane = False
-      if not _early_latched and sm is not None:
+      _dashed_pocket_open = False
+      if sm is not None:
         try:
           _cs_t = sm["carState"] if (isinstance(sm, dict) and "carState" in sm) else (sm["carState"] if getattr(sm, "valid", {}).get("carState", False) else None)
           if _cs_t is not None:
             _tl_code = int(getattr(_cs_t, "leftLaneLine" if x_turn_info == 1 else "rightLaneLine", 0))
-            _adj_lane_open = (_tl_code in (10, 15, 30, 35))
-            if not _adj_lane_open and (_tl_code // 10 != 2):
-              _md_t = sm["modelV2"] if (isinstance(sm, dict) and "modelV2" in sm) else (sm["modelV2"] if getattr(sm, "valid", {}).get("modelV2", False) else None)
-              if _md_t is None and _tl_code == 0:
-                _adj_lane_open = True
-              elif _md_t is not None:
-                _m_meta = getattr(_md_t, "meta", None)
-                _lc_av = bool(getattr(_m_meta, "laneChangeAvailableLeft" if x_turn_info == 1 else "laneChangeAvailableRight", False)) if _m_meta is not None else False
-                _llp = getattr(_md_t, "laneLineProbs", None)
-                _outer_p = float(_llp[0 if x_turn_info == 1 else 3]) if (_llp is not None and len(_llp) > 3) else 0.0
-                if _lc_av or _outer_p > 0.35:
+            _dashed_pocket_open = (_tl_code in (10, 15, 30, 35))
+            if _dashed_pocket_open:
+              _early_latched = False
+            elif not _early_latched:
+              _adj_lane_open = False
+              if _tl_code // 10 != 2:
+                _md_t = sm["modelV2"] if (isinstance(sm, dict) and "modelV2" in sm) else (sm["modelV2"] if getattr(sm, "valid", {}).get("modelV2", False) else None)
+                if _md_t is None and _tl_code == 0:
                   _adj_lane_open = True
-            _in_target_lane = not _adj_lane_open
+                elif _md_t is not None:
+                  _m_meta = getattr(_md_t, "meta", None)
+                  _lc_av = bool(getattr(_m_meta, "laneChangeAvailableLeft" if x_turn_info == 1 else "laneChangeAvailableRight", False)) if _m_meta is not None else False
+                  _llp = getattr(_md_t, "laneLineProbs", None)
+                  _outer_p = float(_llp[0 if x_turn_info == 1 else 3]) if (_llp is not None and len(_llp) > 3) else 0.0
+                  if _lc_av or _outer_p > 0.35:
+                    _adj_lane_open = True
+              _in_target_lane = not _adj_lane_open
         except Exception:
           _in_target_lane = False
-      if _early_latched:
+      if _dashed_pocket_open:
+        start_turn_dist = min(float(start_turn_dist), 43.0)
+      elif _early_latched:
         start_turn_dist = max(float(start_turn_dist), 115.0)
       elif _in_target_lane:
         start_turn_dist = max(float(start_turn_dist), min(110.0, max(85.0, float(v_ego_kph) / 3.6 * 5.0)))"""
@@ -3566,7 +3579,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 [
                     ("carrot_serv:gas_floor_clean", lambda t: replace_once(t, CARROT_SERV_GAS_FLOOR_OLD, CARROT_SERV_GAS_FLOOR_NEW, "[IONIQ5N_V60_GAS_FLOOR_CLEAN]")),
                     ("carrot_serv:turn_floor_fn", lambda t: insert_before(t, CARROT_SERV_TURN_FLOOR_ANCHOR, CARROT_SERV_TURN_FLOOR_METHOD, "[IONIQ5N_V61_TURN_FLOOR]")),
-                    ("carrot_serv:hw_2km_fork", lambda t: replace_once(t, CARROT_SERV_FORK_DIST_OLD, CARROT_SERV_FORK_DIST_NEW, "[IONIQ5N_V61_EARLY_TURN_BLINK]")),
+                    ("carrot_serv:hw_2km_fork", lambda t: replace_once(t, CARROT_SERV_FORK_DIST_OLD, CARROT_SERV_FORK_DIST_NEW, "[IONIQ5N_V62_EARLY_TURN_BLINK]")),
                     ("carrot_serv:pause_400m", lambda t: replace_once(t, CARROT_SERV_PAUSE_OLD, CARROT_SERV_PAUSE_NEW, "[IONIQ5N_V4_PAUSE_400M]")),
                     ("carrot_serv:can_atc_bridge", lambda t: insert_before(t, CARROT_SERV_ANCHOR, CARROT_SERV_BRIDGE, "IONIQ5N_CAN_ATC_NOO_PATCH")),
                     ("carrot_serv:fork_cap", lambda t: insert_after(t, CARROT_SERV_FORK_CAP_ANCHOR, CARROT_SERV_FORK_CAP_ADD, "[IONIQ5N_FORK_CAP]")),

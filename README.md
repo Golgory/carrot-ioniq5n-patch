@@ -11,7 +11,9 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v6.1`)
+## 포함 패치 내역 (`v6.2`)
+- **`v6.2` Gemini 4 Carbon (`high`) 재감사 `MAJOR-1b` 수정 (`carrot_serv.py`)**:
+  - **교차로 직전(`50~85 m`) 개방 좌/우회전 포켓 차로 자동 언래치**: `85~110 m` 지점에서 황색 중앙선(`21`)·갓길 실선(`11`)으로 조기 턴 깜박이가 래치된 상태에서도 `carState` 점선(`10/15/30/35`)을 상시 감시해 전용 회전 포켓이 열리면 즉시 `_early_latched`를 풀고 `start_turn_dist <= 43 m`로 제한해 `'atc left'`/`'atc right'` 포켓 진입 차선변경이 막힘없이 수행되도록 보완
 - **`v6.1` Gemini 4 Carbon (`high`) 독립 감사 지적 결함 5건 일괄 수정 (`carstate.py`, `carrot_serv.py`, `desire_helper.py`, `apply_patch.py`)**:
   - **`CRITICAL-1` `card` 100 Hz 커브 크래시(`NameError`) 수정 (`carstate.py`)**: `40d6e529`에서 분리된 `_emit_vehicle_navi_curve(self, ret, candidates_raw, link_class=0)`에 `link_class=link_class`를 두 호출부 모두 전달하도록 수정
   - **`MAJOR-1` 조기 깜박이(`85~110 m`) 차로 선조건 + 브레이킹 히스테리시스 래치 + 저속 타차로 오회전 차단 (`carrot_serv.py`, `desire_helper.py`)**: 이미 목표 끝차로(점선·인접 동방향 차로 없음)에 있을 때만 `85~110 m` 조기 턴 깜박이를 발동(진입 후 `115 m` 래치로 감속 중 재트리거 방지)해 포켓 차로 진입용 `TbtBlinker`·순수 ATC 차선변경이 끊기지 않도록 보호하고, 확인된 외측 차로(`lane_exist_count > 0.2 s`)가 있을 때는 `8 km/h` 이상 저속에서도 타차로 90° 오회전을 차단
