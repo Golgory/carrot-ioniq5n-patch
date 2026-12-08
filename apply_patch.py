@@ -1386,8 +1386,8 @@ KICK_ISO_NEW = """          _exp_dir = 'left' if direction == 1 else 'right'  # 
 # ---------------------------------------------------------------------------
 # 12. desire_helper.py (v4: L+R TBT signal w/ 1.2s pre-signal hold, strict 5-gate, no solid-line/no-blinker bypass)
 # ---------------------------------------------------------------------------
-DH_IMPORT_TBT_OLD = "from openpilot.common.tbt_signal import lane_request"
-DH_IMPORT_TBT_NEW = "from openpilot.common.tbt_signal import lane_request, lane_request_direction  # [IONIQ5N_V4_DH_IMPORT]"
+DH_IMPORT_TBT_OLD = "from openpilot.common.tbt_signal import lane_request, bluetooth_lane_direction"
+DH_IMPORT_TBT_NEW = "from openpilot.common.tbt_signal import lane_request, lane_request_direction, bluetooth_lane_direction  # [IONIQ5N_V60_DH_IMPORT]"
 
 DH_IMPORT_GAP_OLD = "from openpilot.selfdrive.controls.lib.desire_lib.atc_gap import target_front_clear"
 DH_IMPORT_GAP_NEW = "from openpilot.selfdrive.controls.lib.desire_lib.atc_gap import target_front_clear, right_front_clear, left_front_clear, side_front_clear  # [IONIQ5N_V60_DH_GAP]"
@@ -2192,21 +2192,23 @@ BS_UPDATE_NEW = """    stock_atc_settings = (auto_fresh and getattr(sm['carrotMa
     )
     tbt_distance = right_lane_change_distance(params, highway=_is_hw_now, stock_navi=stock_atc_settings)
     # Align TbtBlinker arming horizon 1:1 with carrot_serv start_fork_dist across all LinkClass & xTurnInfo values
-    if _ti_cur in (1, 2) and _patch_atc_en:
-      tbt_distance = 350.0
-    elif _ti_cur in (3, 4):
-      if _is_hw_now and (_patch_atc_en or _patch_hw_noo):
+    # Only extend when user has enabled AutoTurnControlRightLaneChange (> 0) so OFF (0) or out-of-range stays disabled.
+    if tbt_distance > 0:
+      if _ti_cur in (1, 2) and _patch_atc_en:
+        tbt_distance = 350.0
+      elif _ti_cur in (3, 4):
+        if _is_hw_now and (_patch_atc_en or _patch_hw_noo):
+          tbt_distance = max(tbt_distance, float(_hw_exit_d))
+        elif _lc_now == 2 and (_patch_atc_en or _patch_hw_noo):
+          tbt_distance = min(1000.0, float(_hw_exit_d))
+        elif not _is_hw_now and _patch_atc_en:
+          tbt_distance = _local_fork_d
+      elif _is_hw_now and (_patch_atc_en or _patch_hw_noo):
         tbt_distance = max(tbt_distance, float(_hw_exit_d))
       elif _lc_now == 2 and (_patch_atc_en or _patch_hw_noo):
-        tbt_distance = min(1000.0, float(_hw_exit_d))
-      elif not _is_hw_now and _patch_atc_en:
-        tbt_distance = _local_fork_d
-    elif _is_hw_now and (_patch_atc_en or _patch_hw_noo):
-      tbt_distance = max(tbt_distance, float(_hw_exit_d))
-    elif _lc_now == 2 and (_patch_atc_en or _patch_hw_noo):
-      tbt_distance = max(tbt_distance, min(1000.0, float(_hw_exit_d)))
-    elif not _is_hw_now and _patch_atc_en and tbt_distance < 350.0:
-      tbt_distance = 350.0
+        tbt_distance = max(tbt_distance, min(1000.0, float(_hw_exit_d)))
+      elif not _is_hw_now and _patch_atc_en and tbt_distance < 350.0:
+        tbt_distance = 350.0
     _gap_sec = max(0.5, min(1.5, _read_param_int(params, 'PatchCanSideSafeGapSec', 9) * 0.1))
     _left_tbt_en = bool(_read_param_int(params, 'PatchCanLeftAtcAutoLc', 1))
     _overtake_en = bool(_read_param_int(params, 'PatchCanAutoOvertakeEnable', 1))
@@ -3539,7 +3541,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             (
                 repo / "openpilot/selfdrive/controls/lib/desire_helper.py",
                 [
-                    ("desire:imp_tbt", lambda t: replace_once(t, DH_IMPORT_TBT_OLD, DH_IMPORT_TBT_NEW, "[IONIQ5N_V4_DH_IMPORT]")),
+                    ("desire:imp_tbt", lambda t: replace_once(t, DH_IMPORT_TBT_OLD, DH_IMPORT_TBT_NEW, "[IONIQ5N_V60_DH_IMPORT]")),
                     ("desire:imp_gap", lambda t: replace_once(t, DH_IMPORT_GAP_OLD, DH_IMPORT_GAP_NEW, "[IONIQ5N_V60_DH_GAP]")),
                     ("desire:init", lambda t: replace_once(t, DH_INIT_OLD, DH_INIT_NEW, "[IONIQ5N_V50_DH_INIT]")),
                     ("desire:params_tbt", lambda t: replace_once(t, DH_PARAMS_TBT_OLD, DH_PARAMS_TBT_NEW, "[IONIQ5N_V4_DH_TBT]")),
