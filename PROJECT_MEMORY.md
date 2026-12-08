@@ -1,8 +1,10 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-09 00:08 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.08-ioniq5n-v6.2"` (코드 커밋 `adda67f`, SHA-256 `298222cdaca25182fe3ab0870fb8bf7a20b5b93310aa2523d463486eeb77adbc`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.45.30` 배포 완료)
-- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 3라운드 제로트러스트 독립 감사 최종 `CONFIRM`** (1차 `v6.0`에서 치명 1건 `carstate.py:2118 link_class NameError` + 주요 3건 + 경미 1건 검출 → `v6.1` 수정, 2차에서 `MAJOR-1b` 포켓 차로 언래치 누락 검출 → `v6.2` 수정, 3차에서 20개 모듈 `LOAD_GLOBAL=0` · 86/86 `--check` `already`/`ok` · `CarrotServ+DesireHelper` 결합 실차 시뮬레이션 · SHA-256 일치 · `prebuilt` 미존재 확인 후 **`CONFIRM`**)
+- **최종 갱신일**: 2026-12-09 00:38 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.09-ioniq5n-v6.3"` (코드 커밋 `5b10167`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.45.30` 배포 완료)
+- **최종 감사 판정**: **이중 모델 제로트러스트 독립 감사 최종 `CONFIRM`**
+  - **1차 — Gemini 4 Carbon (`high`, 3라운드)**: `v6.0` 치명 1건(`carstate.py:2118 link_class NameError`) + 주요 3건 + `MAJOR-1b`(50~85 m 전용 회전 포켓 언래치) + 경미 1건 검출·교정 후 `v6.2` **`CONFIRM`**
+  - **2차 — Antigravity `claude-opus-5-5` (`high`, 2라운드)**: `v6.2`에서 `carrot_man` 온로드 재시작 시 `update_navi` 전 `self.atcType` 미초기화 접근(`AttributeError` 크래시 루프 → `commIssue`) 1건 + 경미 2건(정점 `desire=none` 중 `vturn` 유지 · 포켓 점선 `0.30 s` 디바운스) 추가 검출·교정 후 `v6.3`(`5b10167`) 최종 **`CONFIRM`** (SHA-256 일치, `--check` 100% `already`/`ok`, 20/20 임포트 & 바이트코드 스캔 `0`건, `/data/openpilot/prebuilt` 미존재 확인)
 - **사용자 운영 선호**:
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
   - N16 v8 모델: 외장 장치(Jetson/eGPU) 전용이므로 패스 확정.
@@ -24,9 +26,12 @@
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → v6.2`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → v6.3`)
 
-### `v6.0 → v6.2` (`adda67f`, 2026-12-08~09 — `carrot-wip` `40d6e529` 리베이스 + `0000048d`·`0000048e` 로그 분석 + Carbon `high` 3라운드 감사 최종 `CONFIRM`)
+### `v6.0 → v6.3` (`5b10167`, 2026-12-08~09 — `carrot-wip` `40d6e529` 리베이스 + `0000048d`·`0000048e` 로그 분석 + Carbon & Opus 5.5 이중 감사 최종 `CONFIRM`)
+- **`v6.3` (`claude-opus-5-5` 교차 감사 반영, `carrot_serv.py`)**:
+  - **`MAJOR-1`**: `get_effective_curve_lower_limit`에서 `getattr(self, "atcType", "none")`·`getattr(self, "autoCurveSpeedLowerLimit", 30)`을 사용해 `carrot_man` 온로드 재시작 직후 첫 `update_navi` 전 `vturn_speed` 호출 시 `AttributeError` 크래시 루프(`commIssue`) 원천 차단.
+  - **`Minor #1/#2`**: `xDistToTurn <= 0` & `|steer| > 65°` 코너 정점에서는 `desire=none` 순간에도 `vturn` 하한 유지, `_early_latched` 상태의 포켓 점선 언래치에 `0.30 s` 디바운스(`time.monotonic()`, `check_steer=False` 선행조회 비변이) 적용해 `21↔10` 1~2프레임 깜빡임 제거.
 - **업스트림 `40d6e529` 리베이스 및 중복 기능 정리**:
   - `car.capnp` 커스텀 필드를 **`@141..@147`**로 이동해 업스트림 PR #610 (`0x2A3` EV4/PV5 24B TBT, `@133..@140`)과 공존, `carstate.py`/`carrot_serv.py`에서 업스트림 `0x2A3` 활성 시 덮어쓰기 방지 가드 추가.
   - 업스트림이 네이티브로 구현한 `signal_road_policy.py`(`navi_motorway` + `carState.naviMotorway` 폴백)를 그대로 채택해 커스텀 덮어쓰기 제거(패치 대상 25파일, `REVERT_EXTRA_REL_FILES`에 `openpilot/selfdrive/carrot/signal_road_policy.py` 포함).
