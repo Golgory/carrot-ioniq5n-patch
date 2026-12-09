@@ -17,7 +17,7 @@
 | :--- | :--- |
 | **차량** | 2024 현대 아이오닉 5 N (`HYUNDAI_IONIQ_5_N`, ccNC CAN-FD, HDA II, `hyundai_m` 하네스) |
 | **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.45.34:7000`** (이전 IP: `192.168.45.30`, `172.30.1.90`, `172.30.1.93`, `192.168.0.61` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
-| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 `carrot-wip`, 기준 커밋 **`f8c42651`** (이전 `40d6e529`에서 13커밋 업그레이드) |
+| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 `carrot-wip`, 기준 커밋 **`083ac63f`** (`#617` CPU 코어 재배치 포함, `40d6e529`에서 14커밋 업그레이드) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
 | **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (`apply_patch.py`, `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
 | **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**25개** 파일 수정 + `web/js/patch_pull.js`, `--revert` 시 `REVERT_EXTRA_REL_FILES` 3개 포함 총 28파일 정리) |
