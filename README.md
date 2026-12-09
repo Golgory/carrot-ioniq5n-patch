@@ -11,7 +11,10 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v7.0`)
+## 포함 패치 내역 (`v7.1`)
+- **`v7.1` Gemini 4 Carbon (`high`) `v7.0` 감사 반영 (`carstate.py`, `carrot_serv.py`, `apply_patch.py`)**:
+  - **`MAJOR-1` NOO 분기 라이프사이클 업스트림 `NaviTurn` 완전 동기화 (`carstate.py`)**: `self.navi_turn`의 `path`/`reset_time`/`explicit_tbt_seen` 및 `0x4B4`/`0x4A3` 라이브니스와 NOO 분기 큐(`vehicleNaviTurns`)를 1:1 동기화하여 동일 배치 `0x4B9` 재탐색/패딩 버스트, 비안내 MPP(`rattr & 0x08 == 0`), `0x4B4 POS_OFFSET=8191`/`0x4A3` 타임아웃, EV4 명시적 `0x2A3` TBT 유실 시 잔류 분기 오발행을 원천 차단하고 `noo_exit_armed`에도 동일 가드 적용
+  - **`MINOR-2/3` 자체 정리 및 상태 위생 (`apply_patch.py`, `carrot_serv.py`)**: `--revert` 없는 직접 덮어쓰기 업그레이드 시에도 폐기된 `v6.x` `PatchCan*` 3종을 `params_keys.h`·`carrot_settings.json`에서 자동 정리하고, `_tl_is_dashed` 비래치 분기에서 `_patch_dashed_since`를 초기화
 - **`v7.0` 업스트림 `carrot-wip` (`f8c42651`) 리베이스 & 업스트림 흡수 커스텀 기능 대거 제거 (`car.capnp`, `carstate.py`, `carrot_serv.py`, `params_keys.h`, `carrot_settings.json`)**:
   - **업스트림 정식 반영으로 제거한 커스텀 기능**:
     - `0x4B9` `0xFF*8` 패딩 무시 패치 제거 (업스트림 `b428e03f` 정식 지원)
@@ -94,7 +97,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch
 - `generator/hyundai/hyundai_canfd.dbc` + `hyundai_canfd_generated.dbc`: Ioniq 5 N 고속도로 램프 곡률(`0x4DC`, path=9)·램프 세그먼트(`0x4C1`, 예비) 추가 (scons DBC 재생성 안전 + 동적 `name_to_msg` 가드)
 - `car.capnp`: `CarState` 순정 CAN 보강 필드 4개(`@142~@145`: `vehicleNaviTurnNextLanes`, `vehicleNaviSegmentSpeedLimit`, `tbtLeftRearBlocked`, `vehicleNaviLinkClass`) 추가 (업스트림 `@133~@141` 공존 및 번호 충돌 자동 사전 검사 포함)
 - `params_keys.h` + `carrot_settings.json`: 당근웹 설정 **`패치(실험)`** (`PATCH_EXP`), 4개 소그룹 **19개** 실시간 ON/OFF·숫자 제어 항목 (+ `STEER_FEEL` `SteerRatioHighSpeedRate`)
-  - **순정 CAN ATC (6)**: `PatchCanAtcEnable`, `PatchCanCityTurnEnable`, `PatchCanLeftAtcAutoLc`, `PatchCanTurnMinAngle`, `PatchCanArterialForkAngle`, `PatchCanDestStopEnable`(기본 OFF·안전 비활성화)
+  - **순정 CAN 보강 (3)**: `PatchCanAtcEnable`, `PatchCanLeftAtcAutoLc`, `PatchCanArterialForkAngle`
   - **고속도로 NOO·램프 (5)**: `PatchCanHighwayNooEnable`, `PatchCanHwExitLcDist`(2000m), `PatchCanRamp4dcEnable`, `PatchCanNooForkMaxSpeed`, `PatchCanNooArmDist`
   - **고속도로 안전 자동 추월 (5)**: `PatchCanAutoOvertakeEnable`, `PatchCanAutoOvertakeReturn`, `PatchCanOvertakeMinSpeed`(70), `PatchCanOvertakeSpeedDiff`(15), `PatchCanOvertakeBlockDist`(2000m)
   - **안전거리·클러스터·UI 튜닝 (6)**: `PatchCanSideSafeGapSec`(0.9s), `PatchCanNonHighwayCurve`(기본 OFF), `PatchCanDistOffsetM`, `PatchCanClusterDashedLine`(기본 ON), `PatchCanClusterRadarObjects`(0:OFF/1:Auto/2:ON), `PatchCanCleanMiciHud`(기본 ON)
