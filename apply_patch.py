@@ -1,6 +1,27 @@
 """
-Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN ADASIS v2 ATC, NOO & Safe Auto-Overtake Patch
+Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN Highway NOO, 5-Gate Safe Auto-LC & UX Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
+
+v7.0 Upgrades (carrot-wip f8c42651 rebase & major de-duplication after upstream ADASIS v2 adoption):
+  - REMOVED (now natively handled by upstream carrot-wip f8c42651):
+      * 0x4B9 all-FF legacy padding ignore (upstream b428e03f).
+      * Custom 0x4BF vl_all burst stub loop (upstream 13ff4306 _vehicle_navi_stub_batch + enforce_size).
+      * Custom ADASIS v2 city left/right turn parser & -25 m intersection hold (upstream 34c677ef NaviTurn +
+        c3e50706 + VehicleNaviRouteDrive=1 now handle 45..135 deg city turns, -35 m / 8 s hold, 600 s route,
+        strict STUB_PATH_INDEX == self.path, and compound U-turn/roundabout rejection natively).
+      * Obsolete/redundant params & car.capnp fields: PatchCanCityTurnEnable, PatchCanTurnMinAngle,
+        PatchCanDestStopEnable, vehicleNaviTurnAngle, vehicleNaviTurnNextInfo, vehicleNaviDestDistance.
+      * Duplicate carrot_serv xTurnInfo/xDistToTurn overwrite (upstream _apply_vehicle_navi_tbt is now the
+        single source of truth when VehicleNaviRouteDrive=1).
+  - KEPT & STREAMLINED (unique Ioniq 5 N value-add not in upstream):
+      * car.capnp slimmed to 4 fields (@142..@145, coexisting with upstream vehicleNaviTurnSource @141).
+      * carstate.py NOO fork supplement (LinkClass 1/2/3 highway IC/JC exits + LinkClass 5 gentle arterial
+        forks 28..44 deg + 0x4DC ramp curvature), strictly honoring STUB_PATH_INDEX == vehicleNaviCurvePathIndex
+        and running AFTER upstream NaviTurn in _update_vehicle_navi_events without ever overwriting explicit
+        0x2A3 TBT or upstream city turns.
+      * All verified v4..v6.3 features: L+R 5-gate TBT auto-LC, AutoOvertakeBlinker, early 85-110 m turn
+        blinker w/ 0.30 s dashed pocket unlatch, 90-deg turn timing + PR #608 turn_done + exit accel,
+        symmetric L/R TBT HUD, Clean mici HUD & lane colors, ccNC cluster dashed lanes & radar fill, HS SR.
 
 v6.3 Upgrades (claude-opus-5-5 high cross-audit MAJOR-1 + Minor #1/#2 fixes):
   - MAJOR-1 (carrot_serv.py): Use safe getattr(self, "atcType", "none") & getattr(self, "autoCurveSpeedLowerLimit", 30)
@@ -219,7 +240,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.09-ioniq5n-v6.3"
+PATCH_VERSION = "2026.12.09-ioniq5n-v7.0"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -285,27 +306,21 @@ BO_ 1244 NEW_MSG_4DC: 8 XXX
 """
 
 # ---------------------------------------------------------------------------
-# 2. car.capnp additions (@141..@147) with collision guard (coexists with upstream @133..@140)
+# 2. car.capnp additions (@142..@145) with collision guard (coexists with upstream @133..@141)
 # ---------------------------------------------------------------------------
-CAPNP_ANCHOR = "  vehicleNaviExitPoints @140 :List(VehicleNaviExitPoint); # raw stock-navi exit stubs (branch points) and exit tapers ahead"
-CAPNP_ADDITION = """  vehicleNaviTurnAngle @141 :Float32; # [IONIQ5N_CAN_ATC_NOO_PATCH] degrees (-left / +right) from 0x4BF STUB_TURN_ANGLE
-  vehicleNaviTurnNextInfo @142 :Int8; # next-after-next stock-navi CAN turn/fork
-  vehicleNaviTurnNextLanes @143 :UInt8; # lane count of target road from 0x4BF/0x4B9
-  vehicleNaviDestDistance @144 :Float32; # meters to destination from 0x4BA ptype=16 (v0=3,v1=11), 0 if >4km/none
-  vehicleNaviSegmentSpeedLimit @145 :Float32; # segment speed limit from 0x4B9 byte3 upper 5 bits, kph
-  tbtLeftRearBlocked @146 :Bool; # [IONIQ5N_V4] Left OEM BSD + 0x162/0x1EA rear 15m block
-  vehicleNaviLinkClass @147 :UInt8; # [IONIQ5N_V4] Fresh HDA_INFO_4A3 LinkClass (1=highway, 2=IC, 3=JC, 5=arterial)"""
+CAPNP_ANCHOR = "  vehicleNaviTurnSource @141 :UInt8; # 0 unavailable/older producer, 1 explicit TBT, 2 ADASIS receiver (including inactive)"
+CAPNP_ADDITION = """  vehicleNaviTurnNextLanes @142 :UInt8; # [IONIQ5N_V70] lane count of target road from 0x4BF/0x4B9
+  vehicleNaviSegmentSpeedLimit @143 :Float32; # segment speed limit from 0x4B9 byte3 upper 5 bits, kph
+  tbtLeftRearBlocked @144 :Bool; # [IONIQ5N_V4] Left OEM BSD + 0x162/0x1EA rear 15m block
+  vehicleNaviLinkClass @145 :UInt8; # [IONIQ5N_V4] Fresh HDA_INFO_4A3 LinkClass (1=highway, 2=IC, 3=JC, 5=arterial)"""
 
 # ---------------------------------------------------------------------------
-# 3. params_keys.h additions (21 live-tunable PatchCan* parameters)
+# 3. params_keys.h additions (19 live-tunable PatchCan* parameters + SteerRatioHighSpeedRate)
 # ---------------------------------------------------------------------------
 PARAMS_KEYS_ANCHOR = '    {"VehicleNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},'
 PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
-    {"PatchCanCityTurnEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanLeftAtcAutoLc", {PERSISTENT, BOOL, "1"}},
-    {"PatchCanTurnMinAngle", {PERSISTENT, INT, "35"}},
     {"PatchCanArterialForkAngle", {PERSISTENT, INT, "28"}},
-    {"PatchCanDestStopEnable", {PERSISTENT, BOOL, "0"}},
     {"PatchCanHighwayNooEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanHwExitLcDist", {PERSISTENT, INT, "2000"}},
     {"PatchCanRamp4dcEnable", {PERSISTENT, BOOL, "1"}},
@@ -325,7 +340,7 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"SteerRatioHighSpeedRate", {PERSISTENT, INT, "100"}},"""
 
 # ---------------------------------------------------------------------------
-# 4. carrot_settings.json: 5th Category "패치(실험)" (PATCH_EXP) + 22 items
+# 4. carrot_settings.json: Category "패치(실험)" (PATCH_EXP) + 19 items (+ SteerRatioHighSpeedRate in STEER_FEEL)
 # ---------------------------------------------------------------------------
 PATCH_MENU_CATEGORY = {
     "id": "PATCH_EXP",
@@ -335,22 +350,19 @@ PATCH_MENU_CATEGORY = {
     "groups": [
         {
             "id": "PATCH_CAN_ATC",
-            "ko": "순정 CAN ATC",
-            "en": "Stock CAN ATC",
-            "zh": "原车CAN ATC",
+            "ko": "순정 CAN 보강",
+            "en": "Stock CAN Extension",
+            "zh": "原车CAN增强",
             "groups": [
                 {
                     "id": "PATCH_CAN_ATC_CORE",
-                    "ko": "좌·우 교차로 회전 및 목적지 연동",
-                    "en": "Left/Right Intersection & Destination",
-                    "zh": "左右路口转向与目的地联动",
+                    "ko": "좌측 자동 차선변경 및 국도 분기",
+                    "en": "Left Auto-LC & Arterial Fork",
+                    "zh": "左侧自动变道与国道分流",
                     "params": [
                         "PatchCanAtcEnable",
-                        "PatchCanCityTurnEnable",
                         "PatchCanLeftAtcAutoLc",
-                        "PatchCanTurnMinAngle",
                         "PatchCanArterialForkAngle",
-                        "PatchCanDestStopEnable",
                     ],
                 }
             ],
@@ -426,23 +438,12 @@ PATCH_SETTING_PARAMS = [
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanAtcEnable",
-        "title": "순정 CAN 기반 ATC/NOO 브리지",
-        "descr": "외부 내비(당근내비/당근맨)가 연결되지 않았을 때 아이오닉 5 N 순정 내비게이션의 ADASIS v2 CAN 신호(0x4BF/0x4B9/0x4BA/0x4DC)를 xTurnInfo·xDistToTurn으로 변환해 당근파일럿 ATC/NOO를 구동합니다. 외부 내비가 연결되면 자동으로 외부 내비를 우선합니다.",
-        "etitle": "Stock CAN ADASIS ATC/NOO Bridge",
-        "edescr": "Bridges Hyundai Ioniq 5 N stock navigation ADASIS v2 CAN into CarrotPilot ATC/NOO when external nav is disconnected.",
-        "ctitle": "原车CAN ADASIS ATC/NOO桥接",
-        "cdescr": "未连接外部导航时将原车导航ADASIS v2 CAN信号桥接至CarrotPilot ATC/NOO。",
-        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle", "risk": "high",
-    },
-    {
-        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
-        "name": "PatchCanCityTurnEnable",
-        "title": "국도·시내 교차로 회전 ATC",
-        "descr": "순정 경로 안내 중(calc=1) 0x4BF 주경로(0xA9)의 회전각이 기준각 이상인 좌·우회전을 감지하여 교차로 전 자동 차로변경(atc left/right), 감속, 회전 제어(turn left/right)를 수행합니다.",
-        "etitle": "City & Arterial Intersection ATC",
-        "edescr": "Enables automatic pre-lane-change, deceleration, and turn desire for city/arterial intersections detected via 0x4BF MPP.",
-        "ctitle": "国道/市区路口转向ATC",
-        "cdescr": "原车导航引导中检测到路口左/右转时自动变道、减速与转向控制。",
+        "title": "순정 CAN NOO·분기 보강 브리지",
+        "descr": "업스트림 순정 내비 ATC(vNAVI 경로주행)가 다루는 시내 좌·우회전에 더해, 아이오닉 5 N 고속도로 IC/JC 분기(2km 차선변경)·국도 완만 분기·0x4DC 램프 곡률·세그먼트 제한속도를 보강합니다. 외부 내비가 연결되면 자동으로 외부 내비를 우선합니다.",
+        "etitle": "Stock CAN NOO & Fork Extension",
+        "edescr": "Supplements upstream stock ADASIS city turns (VehicleNaviRouteDrive) with Ioniq 5 N highway IC/JC exits, gentle arterial forks, 0x4DC ramp curvature, and segment speed limit.",
+        "ctitle": "原车CAN NOO与分流增强",
+        "cdescr": "在原版市区转向基础上补充高速IC/JC分流、国道分流、0x4DC匝道曲率与路段限速。",
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle", "risk": "high",
     },
     {
@@ -458,17 +459,6 @@ PATCH_SETTING_PARAMS = [
     },
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
-        "name": "PatchCanTurnMinAngle",
-        "title": "교차로 회전 판정 최소 각도(35°)",
-        "descr": "0x4BF STUB_TURN_ANGLE 절대값이 이 각도 이상일 때 좌·우회전(turn left/right)으로 판정합니다. (201km 실주행 시뮬레이션 권장: 35°)",
-        "etitle": "Min Turn Detection Angle (deg)",
-        "edescr": "Minimum absolute 0x4BF STUB_TURN_ANGLE to classify as a left/right turn. Recommended: 35 deg.",
-        "ctitle": "路口转向判定最小角度(°)",
-        "cdescr": "0x4BF转向角绝对值达到此阈值时判定为左/右转。建议值：35°。",
-        "min": 25, "max": 60, "default": 35, "unit": 5,
-    },
-    {
-        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanArterialForkAngle",
         "title": "국도·간선 분기 판정 최소 각도(28°)",
         "descr": "국도·간선도로(LinkClass=5)에서 Y자 갈림길을 분기(fork left/right)로 인식할 최소 각도입니다. (12/1~12/3 실주행 검증 28° 오탐 0건)",
@@ -477,17 +467,6 @@ PATCH_SETTING_PARAMS = [
         "ctitle": "国道分流判定最小角度(°)",
         "cdescr": "国道/干线道路(LinkClass=5)判定Y型分流的最小角度。",
         "min": 15, "max": 45, "default": 28, "unit": 1,
-    },
-    {
-        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
-        "name": "PatchCanDestStopEnable",
-        "title": "순정 CAN 목적지 감속 (안전 비활성화)",
-        "descr": "0x4BA(ptype=16, v0=3, v1=11)가 목적지 잔여거리가 아닌 일반 도로 구간 속성임을 실주행 로그로 확인하여, 주행 중 직선 유령 급감속을 방지하기 위해 안전 비활성화되었습니다.",
-        "etitle": "Stock CAN Destination Stop (Safety Disabled)",
-        "edescr": "Disabled in v4.2 because 0x4BA ptype=16 (v0=3,v1=11) was proven to be a road zone attribute rather than destination distance.",
-        "ctitle": "原车CAN目的地减速(安全禁用)",
-        "cdescr": "已验证0x4BA ptype=16并非目的地距离，为避免直路误制动已安全禁用。",
-        "min": 0, "max": 1, "default": 0, "unit": 1, "control": "toggle",
     },
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
@@ -704,7 +683,6 @@ CARSTATE_INIT_ANCHOR = "    self.navi_ramp_4b0 = None"
 CARSTATE_INIT_ADD = """    self.navi_ramp_4dc = None  # [IONIQ5N_CAN_ATC_NOO_PATCH]
     self.navi_ramp_seg_4c1 = None
     self.vehicleNaviRamp4dcTimestamp = 0
-    self.vehicleNaviExt4baTimestamp = 0
     self.vehicleNaviExt4b9Timestamp = 0
     self.vehicleNaviExt4bfTimestamp = 0
     self.vehicleNaviTurns = []
@@ -712,14 +690,10 @@ CARSTATE_INIT_ADD = """    self.navi_ramp_4dc = None  # [IONIQ5N_CAN_ATC_NOO_PAT
     self.vehicleNaviFowHorizon = []
     self.vehicleNaviCurrentFow = 0
     self.vehicleNaviSegmentSpeedLimit = 0.0
-    self.vehicleNaviDestTarget = None
     self.vehicleNaviLastMppStub = None
     self._patch_params_counter = 0
     self.patchCanAtcEnable = True
-    self.patchCanCityTurnEnable = True
-    self.patchCanTurnMinAngle = 35.0
     self.patchCanArterialForkAngle = 28.0
-    self.patchCanDestStopEnable = False
     self.patchCanHighwayNooEnable = True
     self.patchCanRamp4dcEnable = True
     self.patchCanNooArmDist = 600.0
@@ -732,15 +706,11 @@ CARSTATE_CLEAR_ANCHOR = """  def _clear_vehicle_navi_curves(self):
     self.vehicleNaviJunctions = []"""
 CARSTATE_CLEAR_ADD = """    self.vehicleNaviTurns = []  # [IONIQ5N_CLEAR_TURNS]
     self.vehicleNaviSubExits = []
-    self.vehicleNaviDestTarget = None
     self.vehicleNaviLastMppStub = None
     self.vehicleNaviSegmentSpeedLimit = 0.0
     self.vehicleNaviFowHorizon = [x for x in getattr(self, "vehicleNaviFowHorizon", []) if x[0] <= self.totalDistance][-1:]"""
 
-CARSTATE_4B9_FF_OLD = """      empty_wrapped_segment = self.canfd_ev4_navi and all(
-        int(self.navi_segment_4b9.get(f"BYTE_{i + 1}", 0)) == 0xff for i in range(8))"""
-CARSTATE_4B9_FF_NEW = """      empty_wrapped_segment = all(  # [IONIQ5N_FF_PADDING]
-        int(self.navi_segment_4b9.get(f"BYTE_{i + 1}", 0)) == 0xff for i in range(8))"""
+# (v7.0: CARSTATE_4B9_FF dropped — upstream commit b428e03f natively ignores all-FF 0x4B9 padding)
 
 CARSTATE_4B9_TIMEOUT_OLD = """    route_owned_by_4b5 = alt_navi_arch and self.vehicleNaviSegment4b5Active"""
 CARSTATE_4B9_TIMEOUT_NEW = """    route_owned_by_4b5 = (alt_navi_arch and self.vehicleNaviSegment4b5Active) or (self.vehicleNaviSegment4b9Seen and position_recent)  # [IONIQ5N_SPARSE_4B9_ROUTE]"""
@@ -792,10 +762,7 @@ CARSTATE_HELPER_METHODS = """  @staticmethod
       return
     self._patch_params_counter = VEHICLE_SPEED_CAMERA_PARAM_UPDATE_FRAMES
     self.patchCanAtcEnable = bool(self._read_patch_int("PatchCanAtcEnable", 1))
-    self.patchCanCityTurnEnable = bool(self._read_patch_int("PatchCanCityTurnEnable", 1))
-    self.patchCanTurnMinAngle = float(max(25, min(60, self._read_patch_int("PatchCanTurnMinAngle", 35))))
     self.patchCanArterialForkAngle = float(max(15, min(45, self._read_patch_int("PatchCanArterialForkAngle", 28))))
-    self.patchCanDestStopEnable = False  # [IONIQ5N_V42_NO_4BA_DEST_STOP] disabled for safety
     self.patchCanHighwayNooEnable = bool(self._read_patch_int("PatchCanHighwayNooEnable", 1))
     self.patchCanRamp4dcEnable = bool(self._read_patch_int("PatchCanRamp4dcEnable", 1))
     self.patchCanNooArmDist = float(max(300, min(1000, self._read_patch_int("PatchCanNooArmDist", 600))))
@@ -826,15 +793,11 @@ CARSTATE_HELPER_METHODS = """  @staticmethod
         self.vehicleNaviSegmentSpeedLimit = self.vehicleNaviFowHorizon[0][3]
 
   def _navi_add_turn(self, target, turn_info, angle, fow, lanes, is_hw_exit=False):
-    # v4: Use 120m dedup window for gentle same-side forks (<60 deg) to avoid double-trigger on split-road entries;
-    # keep 50m window for sharp city turns (>=60 deg) so back-to-back intersection turns remain distinct.
-    dedup_m = 120.0 if (turn_info in (3, 4) and abs(angle) < 60.0) else 50.0
+    # v7.0: Forks only (city left/right turns 1/2 are now owned natively by upstream NaviTurn)
+    dedup_m = 120.0 if abs(angle) < 60.0 else 50.0
     for item in self.vehicleNaviTurns:
-      if abs(item["target"] - target) <= dedup_m and ((item["turn_info"] in (1, 3)) == (turn_info in (1, 3))):
-        item.update(target=min(item["target"], target) if turn_info in (3, 4) else target,
-                    angle=angle, fow=fow, lanes=lanes)
-        if not item["is_hw_exit"] and abs(angle) >= self.patchCanTurnMinAngle:
-          item["turn_info"] = 1 if angle < 0 else 2
+      if abs(item["target"] - target) <= dedup_m and (item["turn_info"] == turn_info):
+        item.update(target=min(item["target"], target), angle=angle, fow=fow, lanes=lanes)
         return
     self.vehicleNaviTurns.append({
       "target": target,
@@ -848,9 +811,10 @@ CARSTATE_HELPER_METHODS = """  @staticmethod
     del self.vehicleNaviTurns[VEHICLE_NAVI_TURN_MAX_QUEUE:]
 
   def _navi_classify_mpp_stub(self, target, angle, fow, lanes, link_class):
+    # v7.0: Highway IC/JC exits & gentle arterial forks (3/4) ONLY; upstream NaviTurn owns city turns (1/2)
     pf = self._navi_fow_before(target)
     comp_sub = next((s for s in self.vehicleNaviSubExits if abs(s["target"] - target) <= 30.0 and s["btype"] == 0x49), None)
-    # 1. Highway mainline -> ramp (evaluated BEFORE city TurnMinAngle so steep IC exits work even when CityTurn=0)
+    # 1. Highway mainline -> ramp (FOW 3=JC, 5=IC, 7=Rest/Toll)
     if fow in VEHICLE_NAVI_HW_RAMP_FOWS and (pf == 2 or link_class == 1):
       if self.patchCanHighwayNooEnable:
         side_ang = (angle - comp_sub["angle"]) if (comp_sub is not None and abs(angle) < 5.0) else angle
@@ -863,13 +827,9 @@ CARSTATE_HELPER_METHODS = """  @staticmethod
         side_ang = angle - comp_sub["angle"]
         self._navi_add_turn(target, 3 if side_ang < 0 else 4, angle, fow, lanes, is_hw_exit=True)
       return
-    # 3. City / arterial intersection turn
-    if abs(angle) >= self.patchCanTurnMinAngle:
-      if self.patchCanCityTurnEnable:
-        self._navi_add_turn(target, 1 if angle < 0 else 2, angle, fow, lanes, is_hw_exit=False)
-      return
-    # 4. Arterial fork or ramp-exit merge
-    if self.patchCanCityTurnEnable and ((abs(angle) >= self.patchCanArterialForkAngle and link_class == 5) or (abs(angle) >= 20.0 and pf in (3, 5) and fow != pf)):
+    # 3. Gentle arterial Y-fork (<45 deg, below upstream NaviTurn city-turn range) or ramp-exit merge
+    if ((self.patchCanArterialForkAngle <= abs(angle) < 45.0 and link_class == 5) or
+        (20.0 <= abs(angle) < 45.0 and pf in (3, 5) and fow != pf)):
       self._navi_add_turn(target, 3 if angle < 0 else 4, angle, fow, lanes, is_hw_exit=(pf in (2, 3, 5)))
 
   def _consume_single_stub_values(self, stub_vals, link_class):
@@ -881,6 +841,8 @@ CARSTATE_HELPER_METHODS = """  @staticmethod
     ang = float(stub_vals.get("STUB_TURN_ANGLE", 0.0))
     lfow = int(stub_vals.get("STUB_LANE_FOW", 0))
     if not (0 <= off <= 2500) or pidx in (0, 63):
+      return
+    if self.vehicleNaviCurvePathIndex is not None and pidx != self.vehicleNaviCurvePathIndex:
       return
     tgt = self.totalDistance + off
     fow, lanes = lfow & 0x0F, (lfow >> 4) & 0x0F
@@ -913,11 +875,7 @@ CARSTATE_HELPER_METHODS = """  @staticmethod
           if curve is not None and curve["path_index"] == 9 and self.vehicleNaviCurvePathIndex == 8:
             self._add_vehicle_navi_curve(self.vehicleNaviRampCurves, curve, is_ramp=True)
 
-    # 2. [IONIQ5N_V42_NO_4BA_DEST_STOP] 0x4BA ptype=16 (v0=3, v1=11) is an ADASIS zone attribute,
-    # NOT destination distance; disabled to eliminate mid-drive straight-road phantom braking.
-    self.vehicleNaviDestTarget = None
-
-    # 3. 0x4B9 FOW/lane & segment speed limit (timestamp-gated)
+    # 2. 0x4B9 FOW/lane & segment speed limit (timestamp-gated)
     if self.navi_segment_4b9 is not None and self.vehicleNaviSegmentTimestamp > self.vehicleNaviExt4b9Timestamp:
       self.vehicleNaviExt4b9Timestamp = self.vehicleNaviSegmentTimestamp
       raw_4b9 = sum(int(self.navi_segment_4b9.get(f"BYTE_{i + 1}", 0)) << (i * 8) for i in range(8))
@@ -930,53 +888,41 @@ CARSTATE_HELPER_METHODS = """  @staticmethod
         if calc in (0, 1) and off <= 2500:
           self._navi_upsert_fow(self.totalDistance + off, lfow & 0x0F, (lfow >> 4) & 0x0F, spd_lim)
 
-    # 4. 0x4BF MPP (0xA9) turn & highway exit classification (timestamp-gated + vl_all burst safe)
-    if self.navi_stub_09a is not None and self.navi_stub_msg in cp.ts_nanos:
-      ts_4bf = self._vehicle_navi_message_timestamp(cp, self.navi_stub_msg)
-      if ts_4bf > self.vehicleNaviExt4bfTimestamp:
-        self.vehicleNaviExt4bfTimestamp = ts_4bf
-        if ts_4bf > self.vehicleNaviRouteResetTimestamp:
-          vl_all_msg = getattr(cp, "vl_all", {}).get(self.navi_stub_msg) if hasattr(cp, "vl_all") else None
-          offs = vl_all_msg.get("STUB_OFFSET") if isinstance(vl_all_msg, dict) else None
-          if isinstance(offs, (list, tuple)) and len(offs) > 1:
-            keys = ("STUB_OFFSET", "STUB_PATH_INDEX", "STUB_SUB_PATH_FLAGS", "STUB_BRANCH_TYPE", "STUB_ROAD_ATTR", "STUB_TURN_ANGLE", "STUB_LANE_FOW")
-            for idx in range(len(offs)):
-              frame_dict = {k: vl_all_msg[k][idx] for k in keys if k in vl_all_msg and idx < len(vl_all_msg[k])}
-              self._consume_single_stub_values(frame_dict, link_class)
-          else:
-            self._consume_single_stub_values(self.navi_stub_09a, link_class)
+    # 3. 0x4BF highway IC/JC & arterial fork classification using upstream _vehicle_navi_stub_batch (13ff4306)
+    if self.navi_stub_09a is not None:
+      latest_4bf = self.vehicleNaviExt4bfTimestamp
+      for ts_4bf, vals_4bf in self._vehicle_navi_stub_batch(cp, self.navi_stub_msg):
+        if ts_4bf <= max(self.vehicleNaviExt4bfTimestamp, self.vehicleNaviRouteResetTimestamp):
+          continue
+        latest_4bf = max(latest_4bf, ts_4bf)
+        self._consume_single_stub_values(vals_4bf, link_class)
+      self.vehicleNaviExt4bfTimestamp = latest_4bf
 
   def _update_ioniq5n_turn_output(self, ret, link_class=0, hda_fresh=False):
-    self.vehicleNaviTurns = [
-      t for t in self.vehicleNaviTurns
-      if t["target"] >= self.totalDistance - (25.0 if int(t.get("turn_info", -1)) in (1, 2) else 5.0)
-    ]
+    self.vehicleNaviTurns = [t for t in self.vehicleNaviTurns if t["target"] >= self.totalDistance - 5.0]
     self.vehicleNaviSubExits = [s for s in self.vehicleNaviSubExits if s["target"] >= self.totalDistance - 30.0]
-    _upstream_tbt_present = int(getattr(ret, "vehicleNaviTurnInfo", -1)) >= 0
-    if not _upstream_tbt_present:
-      ret.vehicleNaviTurnInfo = -1
-      ret.vehicleNaviTurnDistance = 0.0
-      ret.vehicleNaviTurnNextDistance = 0.0
-    ret.vehicleNaviTurnAngle = 0.0
-    ret.vehicleNaviTurnNextInfo = -1
-    ret.vehicleNaviTurnNextLanes = 0
-    ret.vehicleNaviDestDistance = 0.0
-    ret.vehicleNaviSegmentSpeedLimit = float(self.vehicleNaviSegmentSpeedLimit)
+    if hasattr(ret, "vehicleNaviTurnNextLanes"):
+      ret.vehicleNaviTurnNextLanes = 0
+    if hasattr(ret, "vehicleNaviSegmentSpeedLimit"):
+      ret.vehicleNaviSegmentSpeedLimit = float(self.vehicleNaviSegmentSpeedLimit)
     if hasattr(ret, "vehicleNaviLinkClass"):
       ret.vehicleNaviLinkClass = int(link_class) if hda_fresh else 0
-    if _upstream_tbt_present or not self.patchCanAtcEnable or not self.vehicleNaviCurveRouteActive:
+    # Respect explicit 0x2A3 TBT (source==1) AND upstream NaviTurn city turns (turnInfo>=0) 100%!
+    if int(getattr(ret, "vehicleNaviTurnSource", 0)) == 1 or int(getattr(ret, "vehicleNaviTurnInfo", -1)) >= 0:
+      if self.vehicleNaviFowHorizon and hasattr(ret, "vehicleNaviTurnNextLanes"):
+        ret.vehicleNaviTurnNextLanes = int(self.vehicleNaviFowHorizon[0][2])
+      return
+    if not self.patchCanAtcEnable or not self.vehicleNaviCurveRouteActive:
       return
     if self.vehicleNaviTurns:
       t0 = self.vehicleNaviTurns[0]
-      _ti0 = int(t0["turn_info"])
       _rem0 = t0["target"] - self.totalDistance - self.patchCanDistOffsetM
-      ret.vehicleNaviTurnInfo = _ti0
-      ret.vehicleNaviTurnDistance = float(max(-24.5, _rem0)) if _ti0 in (1, 2) else float(max(0.0, _rem0))
-      ret.vehicleNaviTurnAngle = float(t0["angle"])
-      ret.vehicleNaviTurnNextLanes = int(t0["lanes"])
+      ret.vehicleNaviTurnInfo = int(t0["turn_info"])
+      ret.vehicleNaviTurnDistance = float(max(0.0, _rem0))
+      if hasattr(ret, "vehicleNaviTurnNextLanes"):
+        ret.vehicleNaviTurnNextLanes = int(t0["lanes"])
       if len(self.vehicleNaviTurns) > 1:
         t1 = self.vehicleNaviTurns[1]
-        ret.vehicleNaviTurnNextInfo = int(t1["turn_info"])
         ret.vehicleNaviTurnNextDistance = float(max(0.0, t1["target"] - self.totalDistance - self.patchCanDistOffsetM))
 """
 
@@ -1012,8 +958,21 @@ CARSTATE_READ_ADD = """              if LEGACY_NAVI_RAMP_4DC_MSG in getattr(geta
                 add_and_cache(self.cp, LEGACY_NAVI_RAMP_SEG_4C1_MSG, "navi_ramp_seg_4c1")"""
 
 CARSTATE_CALL_ANCHOR = "    self._update_vehicle_navi_curve_output(ret, link_class, frw_info, hda_fresh, now_ns=now_ns, tbt_pending=tbt_pending)"
-CARSTATE_CALL_ADD = """    self._consume_ioniq5n_navi_extensions(cp, link_class)  # [IONIQ5N_CAN_ATC_NOO_PATCH]
-    self._update_ioniq5n_turn_output(ret, link_class, hda_fresh)"""
+CARSTATE_CALL_ADD = "    self._consume_ioniq5n_navi_extensions(cp, link_class)  # [IONIQ5N_V70_EXT_CONSUME]"
+
+CARSTATE_TURN_OUT_OLD = """      if ret.vehicleNaviTurnSource == 0:
+        ret.vehicleNaviTurnSource = 2
+        if turn is not None:
+          ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance = turn
+    return camera_active"""
+CARSTATE_TURN_OUT_NEW = """      if ret.vehicleNaviTurnSource == 0:
+        ret.vehicleNaviTurnSource = 2
+        if turn is not None:
+          ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance = turn
+    # [IONIQ5N_V70_NOO_OUTPUT] Supplement highway IC/JC & arterial forks (3/4) after upstream NaviTurn
+    _lc_ext, _, _hda_ext = self._vehicle_navi_hda_state(cp)
+    self._update_ioniq5n_turn_output(ret, _lc_ext, _hda_ext)
+    return camera_active"""
 
 CARSTATE_CURVE_GATE_OLD = "    curve_road_allowed = hda_fresh and link_class in VEHICLE_NAVI_CURVE_ALLOWED_LINK_CLASSES"
 CARSTATE_CURVE_GATE_NEW = "    curve_road_allowed = hda_fresh and (link_class in VEHICLE_NAVI_CURVE_ALLOWED_LINK_CLASSES or (self.patchCanNonHighwayCurve and link_class == 5))  # [IONIQ5N_CURVE_GATE]"
@@ -1169,26 +1128,16 @@ CARROT_SERV_BRIDGE = """    ### [IONIQ5N_CAN_ATC_NOO_PATCH] 순정 CAN(ADASIS v2
 
     self._patch_hw_link_class = int(getattr(CS, "vehicleNaviLinkClass", 0)) if CS is not None else 0
     _patch_can_fork_cap_dist = 0.0
-    if (CS is not None and not self._external_route_connected() and not getattr(self, "vehicle_navi_tbt_active", False) and
-        getattr(self, "_patch_can_atc_en", True) and bool(getattr(CS, "vehicleNaviCurveRouteActive", False))):
-      can_turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
-      can_turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
+    if CS is not None and not self._external_route_connected() and getattr(self, "_patch_can_atc_en", True):
       can_seg_lim = float(getattr(CS, "vehicleNaviSegmentSpeedLimit", 0.0))
       if getattr(CS, "speedLimit", 0) <= 0 and can_seg_lim >= 30.0:
         self.nRoadLimitSpeed = int(can_seg_lim)
-      if (can_turn_info in (1, 2) and can_turn_dist > -25.0) or (can_turn_info > 0 and can_turn_dist > 0.0):
-        self.xTurnInfo = can_turn_info
-        self.xDistToTurn = can_turn_dist
-        self.xTurnInfoNext = int(getattr(CS, "vehicleNaviTurnNextInfo", -1))
-        self.xDistToTurnNext = float(getattr(CS, "vehicleNaviTurnNextDistance", 0.0))
+      if getattr(self, "vehicle_navi_tbt_active", False) and self.xTurnInfo in (1, 2, 3, 4):
         can_lanes = int(getattr(CS, "vehicleNaviTurnNextLanes", 0))
         self.nTBTNextRoadWidth = max(5.0, min(14.0, can_lanes * 3.5)) if can_lanes > 0 else 7.0
-        can_dest = float(getattr(CS, "vehicleNaviDestDistance", 0.0))
-        if can_dest > 0.0:
-          self.nGoPosDist = int(can_dest)
-        if can_turn_info in (3, 4) and 0.0 < can_turn_dist <= getattr(self, "_patch_noo_arm_dist", 600.0):
-          _patch_can_fork_cap_dist = can_turn_dist
-        if can_turn_dist <= 2050.0:
+        if self.xTurnInfo in (3, 4) and 0.0 < float(self.xDistToTurn) <= getattr(self, "_patch_noo_arm_dist", 600.0):
+          _patch_can_fork_cap_dist = float(self.xDistToTurn)
+        if float(self.xDistToTurn) <= 2050.0:
           self.active_carrot = max(self.active_carrot, 6)
 """
 
@@ -3431,17 +3380,17 @@ CONTROLSD_SR_NEW = """    try:  # [IONIQ5N_V47_CONTROLSD_SR]
 
 
 def patch_car_capnp(text: str) -> tuple[str, str]:
-    if "vehicleNaviLinkClass @147" in text:
+    if "vehicleNaviLinkClass @145" in text:
         return text, "already"
     m = re.search(r"^struct CarState\b.*?(?=^\})", text, re.M | re.S)
     if not m:
         raise RuntimeError("struct CarState not found in car.capnp")
     cs_block = m.group(0)
     used_ords = {int(x) for x in re.findall(r"@(\d+)\b", cs_block)}
-    collisions = sorted(set(range(141, 148)) & used_ords)
+    collisions = sorted(set(range(142, 146)) & used_ords)
     if collisions:
         raise RuntimeError(f"car.capnp CarState ordinal collision with upstream: {collisions}")
-    return insert_after(text, CAPNP_ANCHOR, CAPNP_ADDITION, "vehicleNaviLinkClass @147")
+    return insert_after(text, CAPNP_ANCHOR, CAPNP_ADDITION, "vehicleNaviLinkClass @145")
 
 
 def patch_carrot_settings_json(text: str) -> tuple[str, str]:
@@ -3563,7 +3512,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             ),
             (
                 repo / "openpilot/common/params_keys.h",
-                [("params_keys:PatchCan*(22)+HS_SR", lambda t: insert_after(t, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"SteerRatioHighSpeedRate"'))],
+                [("params_keys:PatchCan*(19)+HS_SR", lambda t: insert_after(t, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"SteerRatioHighSpeedRate"'))],
             ),
             (
                 repo / "openpilot/selfdrive/carrot_settings.json",
@@ -3577,13 +3526,13 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("carstate:consts", lambda t: insert_after(t, CARSTATE_CONST_ANCHOR, CARSTATE_CONST_ADD, "LEGACY_NAVI_RAMP_4DC_MSG")),
                     ("carstate:init", lambda t: insert_after(t, CARSTATE_INIT_ANCHOR, CARSTATE_INIT_ADD, "self.navi_ramp_4dc")),
                     ("carstate:clear", lambda t: insert_after(t, CARSTATE_CLEAR_ANCHOR, CARSTATE_CLEAR_ADD, "[IONIQ5N_CLEAR_TURNS]")),
-                    ("carstate:4b9_ff_pad", lambda t: replace_once(t, CARSTATE_4B9_FF_OLD, CARSTATE_4B9_FF_NEW, "[IONIQ5N_FF_PADDING]")),
                     ("carstate:4b9_route_age", lambda t: replace_once(t, CARSTATE_4B9_TIMEOUT_OLD, CARSTATE_4B9_TIMEOUT_NEW, "[IONIQ5N_SPARSE_4B9_ROUTE]")),
                     ("carstate:4b9_curv_timeout", lambda t: replace_once(t, CARSTATE_CURVE_TIMEOUT_OLD, CARSTATE_CURVE_TIMEOUT_NEW, "[IONIQ5N_SPARSE_4B9_TIMEOUT]")),
                     ("carstate:helpers", lambda t: insert_before(t, CARSTATE_HELPER_ANCHOR, CARSTATE_HELPER_METHODS, "def _consume_ioniq5n_navi_extensions")),
                     ("carstate:parsers_opt", lambda t: insert_after(t, CARSTATE_PARSER_ANCHOR, CARSTATE_PARSER_ADD, "[IONIQ5N_OPT_PARSER]")),
                     ("carstate:read_vl", lambda t: insert_after(t, CARSTATE_READ_ANCHOR, CARSTATE_READ_ADD, "[IONIQ5N_READ_4DC]")),
-                    ("carstate:call", lambda t: insert_before(t, CARSTATE_CALL_ANCHOR, CARSTATE_CALL_ADD, "_consume_ioniq5n_navi_extensions(cp, link_class)")),
+                    ("carstate:call", lambda t: insert_before(t, CARSTATE_CALL_ANCHOR, CARSTATE_CALL_ADD, "[IONIQ5N_V70_EXT_CONSUME]")),
+                    ("carstate:turn_out", lambda t: replace_once(t, CARSTATE_TURN_OUT_OLD, CARSTATE_TURN_OUT_NEW, "[IONIQ5N_V70_NOO_OUTPUT]")),
                     ("carstate:curve_gate", lambda t: replace_once(t, CARSTATE_CURVE_GATE_OLD, CARSTATE_CURVE_GATE_NEW, "[IONIQ5N_CURVE_GATE]")),
                     ("carstate:emit_promo", lambda t: replace_once(t, CARSTATE_EMIT_PROMO_OLD, CARSTATE_EMIT_PROMO_NEW, "[IONIQ5N_V61_EMIT_PROMO]")),
                     ("carstate:ramp_arm", lambda t: replace_once(t, CARSTATE_RAMP_ARM_OLD, CARSTATE_RAMP_ARM_NEW, "[IONIQ5N_RAMP_ARM]")),

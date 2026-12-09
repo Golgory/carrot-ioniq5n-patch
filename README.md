@@ -11,7 +11,17 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v6.3`)
+## 포함 패치 내역 (`v7.0`)
+- **`v7.0` 업스트림 `carrot-wip` (`f8c42651`) 리베이스 & 업스트림 흡수 커스텀 기능 대거 제거 (`car.capnp`, `carstate.py`, `carrot_serv.py`, `params_keys.h`, `carrot_settings.json`)**:
+  - **업스트림 정식 반영으로 제거한 커스텀 기능**:
+    - `0x4B9` `0xFF*8` 패딩 무시 패치 제거 (업스트림 `b428e03f` 정식 지원)
+    - `0x4BF` 커스텀 `vl_all` 버스트 루프 제거 (업스트림 `13ff4306` `_vehicle_navi_stub_batch` + `enforce_size` 재사용)
+    - 커스텀 시내 ADASIS v2 좌/우회전 파서 및 `-25 m` 유지·`carrot_serv` 중복 브리지 제거 (업스트림 `34c677ef` `NaviTurn` + `c3e50706` + `VehicleNaviRouteDrive=1`로 이관 — `45°~135°` 시내 좌/우회전, `-35 m`/`8 s` 교차로 유지, `STUB_PATH_INDEX == self.path` 엄격 검증, 복합 유턴·회전교차로 오인식 차단)
+    - 불필요/폐기 파라미터 3종(`PatchCanCityTurnEnable`, `PatchCanTurnMinAngle`, `PatchCanDestStopEnable`) 및 `car.capnp` 미사용 필드 3종(`vehicleNaviTurnAngle`, `vehicleNaviTurnNextInfo`, `vehicleNaviDestDistance`) 제거 (`car.capnp` 커스텀 필드 7개 → **4개 `@142~@145`**, 업스트림 `vehicleNaviTurnSource @141` 공존)
+  - **유지·정예화한 아이오닉 5 N 고유 기능**:
+    - 고속도로 IC/JC 분기 NOO (`LinkClass 1/2/3`, `xTurnInfo 3/4`, `2,000 m` 조기 차선변경, `0x4DC` 램프 곡률, `PatchCanNooForkMaxSpeed=80`) 및 국도 완만 분기(`28°~44°`) — 업스트림 `NaviTurn` 이후에만 보완 발행(명시적 `0x2A3` TBT·시내 회전 절대 미덮어쓰기)
+    - 좌측 TBT 자동 차선변경 & 5중 안전게이트(`PatchCanLeftAtcAutoLc`, `atc_gap.py`, `side_state.py`, `tbtLeftRearBlocked`), 고속도로 안전 자동 추월(`AutoOvertakeBlinker`)
+    - `v5.0~v6.3` 주행 완성도(조기 `85~110 m` 깜박이 + `0.30 s` 포켓 언래치, PR #608 `turn_done`, `TurnPulse`, 코너 탈출 재가속, 좌/우 TBT HUD, Clean `mici` HUD, 클러스터 점선·레이더 보강, 고속 SR 배율, `[패치 pull]`)
 - **`v6.3` `claude-opus-5-5` (`high`) 교차 감사 `MAJOR-1` + 경미 2건 보강 (`carrot_serv.py`)**:
   - **`MAJOR-1` `carrot_man` 온로드 재시작 시 `AttributeError` 크래시 루프 차단**: `get_effective_curve_lower_limit`에서 첫 `update_navi` 호출 전 미초기화 상태일 수 있는 `self.atcType`·`self.autoCurveSpeedLowerLimit`를 안전한 `getattr(self, ..., default)`로 교체(`commIssue` / `SOFT_DISABLE` 원천 차단)
   - **`Minor #1` 코너 정점(`xDistToTurn <= 0`, `|steer| > 65°`) `TurnPulse`/순간 `desire=none` 중 `vturn` 하한 유지 보강**
@@ -82,8 +92,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch
   - 이미 끝차로(`_is_last_lane`)이거나 실선/황색선 구간에서는 순수 ATC `preLaneChange` 화살표 및 알림을 억제해 "화살표는 뜨는데 차가 안 움직이는" 현상 해소(점선/감속차로 진입 시 즉시 자동 재무장)
   - 사전 깜박이 예고 `1.0초` 정합 및 고속도로 분기 기본 상한속도 `PatchCanNooForkMaxSpeed` `80 km/h` 상향
 - `generator/hyundai/hyundai_canfd.dbc` + `hyundai_canfd_generated.dbc`: Ioniq 5 N 고속도로 램프 곡률(`0x4DC`, path=9)·램프 세그먼트(`0x4C1`, 예비) 추가 (scons DBC 재생성 안전 + 동적 `name_to_msg` 가드)
-- `car.capnp`: `CarState` 순정 CAN 회전/분기/목적지/좌후방/링크클래스 필드(`@141~@147`) 추가 (업스트림 `@133~@140` 공존 및 번호 충돌 자동 사전 검사 포함)
-- `params_keys.h` + `carrot_settings.json`: 당근웹 설정 대분류 5번째 탭 **`패치(실험)`** (`PATCH_EXP`), 4개 소그룹 **22개** 실시간 ON/OFF·숫자 제어 항목
+- `car.capnp`: `CarState` 순정 CAN 보강 필드 4개(`@142~@145`: `vehicleNaviTurnNextLanes`, `vehicleNaviSegmentSpeedLimit`, `tbtLeftRearBlocked`, `vehicleNaviLinkClass`) 추가 (업스트림 `@133~@141` 공존 및 번호 충돌 자동 사전 검사 포함)
+- `params_keys.h` + `carrot_settings.json`: 당근웹 설정 **`패치(실험)`** (`PATCH_EXP`), 4개 소그룹 **19개** 실시간 ON/OFF·숫자 제어 항목 (+ `STEER_FEEL` `SteerRatioHighSpeedRate`)
   - **순정 CAN ATC (6)**: `PatchCanAtcEnable`, `PatchCanCityTurnEnable`, `PatchCanLeftAtcAutoLc`, `PatchCanTurnMinAngle`, `PatchCanArterialForkAngle`, `PatchCanDestStopEnable`(기본 OFF·안전 비활성화)
   - **고속도로 NOO·램프 (5)**: `PatchCanHighwayNooEnable`, `PatchCanHwExitLcDist`(2000m), `PatchCanRamp4dcEnable`, `PatchCanNooForkMaxSpeed`, `PatchCanNooArmDist`
   - **고속도로 안전 자동 추월 (5)**: `PatchCanAutoOvertakeEnable`, `PatchCanAutoOvertakeReturn`, `PatchCanOvertakeMinSpeed`(70), `PatchCanOvertakeSpeedDiff`(15), `PatchCanOvertakeBlockDist`(2000m)
