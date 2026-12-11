@@ -11,7 +11,17 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v7.1`)
+## 포함 패치 내역 (`v7.2`)
+- **`v7.2` 업스트림 `dfcb8ec0` 반영(타 차종 Tesla `#620` 제외) & 12/11 83세그먼트(`20.97 km`) 좌/우회전 실차 개선 (`desire_helper.py`, `carrot_serv.py`)**:
+  - **업스트림 최신 커밋 반영 (`1aebc9dc`, `94c18aa7`, `6da07a15`, `3efb002e`, `b03fa205`, `dfcb8ec0`, `d76101f7`) & 타 차종(Tesla Gen2 `#620`) 제거**:
+    - `desire_helper.py` `DH_TBT_ADMIT`를 `1aebc9dc` (`self.tbt_lane_input`)에 연동해 ATC 시작 차선변경에만 음성 안내 적용.
+    - `94c18aa7` (`selfdrived` CPU core 6 복원)으로 기동 초기 `commIssueAvgFreq` 해소, `dfcb8ec0` 경로 턴 5초 선행 프리뷰, `d76101f7` 현대 Bosch 레이더 스캔 유예 반영.
+  - **실차 37개 좌/우회전 에피소드 기반 5대 회전 완성도 개선**:
+    - **`[T1]` 연석 점선 회전 차단 해소 (`desire_helper.py`)**: `_confirmed_outer_lane`에 실제 외측 차로 존재 검증(`side.lane_available` 또는 `|roadEdge[0]| >= 3.3 m`)을 추가해 연석(`2.1 m`) 옆 점선(`RL=10`)에서 우/좌회전 `desire`가 차단되던 문제 해소.
+    - **`[T2]` 코너 조기 쏠림 & 6.5초 모델 회전 망각 해소 (`desire_helper.py`)**: 비전 코너 개방 게이트를 실제 코너 수준(`td <= 34 m`, 우 `re1_8 >= 5.5 m` / 좌 `re0_8 <= -7.0 m`, 변화량 `>= 2.0 m`, 폴백 `max(26 m, 1.5 s)`)으로 엄격화하고, `TurnPulse`를 직진 대기 중(`|steer| < 20°`, `yaw < 15°`)에만 `3.5 s` 주기 `0.15 s`(3프레임) + 정차 출발 즉시 리프레시로 정밀화.
+    - **`[T3]` 광폭 좌회전·회전교차로 탈출 해제 보강 (`desire_helper.py`)**: `peak >= 55°`, `yaw >= 38°` 후 `|steer| <= 25°` & 1초 앞 요레이트 `< 4°/s`가 `0.45 s` 유지되면 `turn_done`으로 깔끔하게 해제.
+    - **`[T4a]` 코너 탈출 가속 응답성 향상 (`carrot_serv.py`)**: Apex-Unwind(`peak >= 55°`, `<= 85%`, `yr15 < 0.80*yr5`) 반응성 개선 및 `turn_done` 완료 직후(`desire == none`, `|steer| <= 35°`) 잔여 `hda_atc`/`atc`/`vturn` 속도 제한 즉시 해제.
+    - **`[T4b]` 수동 깜박이 90° 급회전 자동 전환 (`desire_helper.py`)**: 수동 깜박이 `laneChangeStarting` 중 `30 km/h` 미만에서 깜박이 방향 `50°` 이상 조향 시 즉시 `turn`으로 전환.
 - **`v7.1` Gemini 4 Carbon (`high`) `v7.0` 감사 반영 (`carstate.py`, `carrot_serv.py`, `apply_patch.py`)**:
   - **`MAJOR-1` NOO 분기 라이프사이클 업스트림 `NaviTurn` 완전 동기화 (`carstate.py`)**: `self.navi_turn`의 `path`/`reset_time`/`explicit_tbt_seen` 및 `0x4B4`/`0x4A3` 라이브니스와 NOO 분기 큐(`vehicleNaviTurns`)를 1:1 동기화하여 동일 배치 `0x4B9` 재탐색/패딩 버스트, 비안내 MPP(`rattr & 0x08 == 0`), `0x4B4 POS_OFFSET=8191`/`0x4A3` 타임아웃, EV4 명시적 `0x2A3` TBT 유실 시 잔류 분기 오발행을 원천 차단하고 `noo_exit_armed`에도 동일 가드 적용
   - **`MINOR-2/3` 자체 정리 및 상태 위생 (`apply_patch.py`, `carrot_serv.py`)**: `--revert` 없는 직접 덮어쓰기 업그레이드 시에도 폐기된 `v6.x` `PatchCan*` 3종을 `params_keys.h`·`carrot_settings.json`에서 자동 정리하고, `_tl_is_dashed` 비래치 분기에서 `_patch_dashed_since`를 초기화
