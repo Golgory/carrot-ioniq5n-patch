@@ -1,8 +1,8 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-09 22:50 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.09-ioniq5n-v7.1"` (코드 커밋 `9d31cb1`, SHA-256 `4f446ed8530a6b1240a59593ebe99a1467a7038d7e90909fd3b0bbc125a5d010`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.45.34` 배포 완료)
-- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 제로트러스트 독립 감사 최종 `CONFIRM`** (`v7.0` 1차 `REJECT`: `MAJOR-1` NOO 분기 큐 경로 재탐색/취소/비안내 MPP/라이브니스/EV4 `0x2A3` 잔류 + `MAJOR-2` 실기기 `AtcPreLaneChange=1`/`LongitudinalPersonality=0` 드리프트 + 경미 3건 검출 → `v7.1` 전부 교정 후 재감사 **`CONFIRM`**: 결함 `0`건, SHA-256 일치, `--check` `82/82` `already`/`ok`, 19개 모듈 `LOAD_GLOBAL=0`, `car.capnp` `@0..@145` 충돌 `0`, `572/572` 업스트림 테스트 & `9/9` 프로브(`PROBE_3A~3I`) + `SIM1/SIM2/DH_NEG_SIM` 전원 통과)
+- **최종 갱신일**: 2026-12-11 18:40 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.11-ioniq5n-v7.3"` (코드 커밋 `28ef06e`, SHA-256 `a1e8558e1def06c85f078333ff2a3f4c8d54ec62a212ee73a0f169661c5d0403`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.45.249` 배포 완료)
+- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 제로트러스트 독립 감사 최종 `CONFIRM`** (`v7.2` 1차 `REJECT`: `MAJOR-1` `[T4b]` 수동 급회전 전환 Frame N+1 미래치 드롭아웃 + `MAJOR-2` 실기기 `/data/params/d` 5개 드리프트 + 경미 2건 검출 → `v7.3` 전부 교정 후 재감사 **`CONFIRM`**: 결함 `0`건, SHA-256 일치, `--check` `86/86` `already`/`ok`, `25/25` `PATCHED_REL_FILES` 일치, 19개 모듈 `LOAD_GLOBAL=0` / 5,511 loads, `960/960` + `597/597` 업스트림 회귀 테스트 & `T1`~`T4b` 적대적 시뮬레이션 전원 통과, 실기기 핵심 파라미터 `7/7` 일치)
 - **사용자 운영 선호**:
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
   - N16 v8 모델: 외장 장치(Jetson/eGPU) 전용이므로 패스 확정.
@@ -16,8 +16,8 @@
 | 항목 | 상세 정보 |
 | :--- | :--- |
 | **차량** | 2024 현대 아이오닉 5 N (`HYUNDAI_IONIQ_5_N`, ccNC CAN-FD, HDA II, `hyundai_m` 하네스) |
-| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.45.34:7000`** (이전 IP: `192.168.45.30`, `172.30.1.90`, `172.30.1.93`, `192.168.0.61` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
-| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 `carrot-wip`, 기준 커밋 **`083ac63f`** (`#617` CPU 코어 재배치 포함, `40d6e529`에서 14커밋 업그레이드) |
+| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.45.249:7000`** (이전 IP: `192.168.45.34`, `192.168.45.30`, `172.30.1.90`, `172.30.1.93`, `192.168.0.61` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
+| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 `carrot-wip`, 기준 커밋 **`693fb448`** (`dfcb8ec0` 업스트림 10커밋 반영 + 타 차종 Tesla Gen2 `#620` `9518ffdc` 클린 리버트) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
 | **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (`apply_patch.py`, `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
 | **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**25개** 파일 수정 + `web/js/patch_pull.js`, `--revert` 시 `REVERT_EXTRA_REL_FILES` 3개 포함 총 28파일 정리) |
@@ -25,7 +25,20 @@
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → v7.1`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → v7.3`)
+
+### `v7.2 → v7.3` (`28ef06e`, 2026-12-11 — `carrot-wip` `dfcb8ec0` 반영 + Tesla Gen2 `#620` 제거 + 83세그먼트 좌/우회전 5대 개선 + Carbon `high` 감사 최종 `CONFIRM`)
+- **업스트림 최신 커밋(`083ac63f..dfcb8ec0`, 10커밋) 반영 & 타 차종 변경 제거 (`693fb448`)**:
+  - **제거(클린 리버트)**: **Tesla Gen2 `#620` (`9518ffdc`, 9개 파일 `-391/+23`, `test_gen2.py` 삭제)** — 로컬 커밋 `693fb448`으로 타 차종 코드·DBC·세이프티·테스트 완전 제거. *(업스트림 Bosch MRRevo14F `#618` `d76101f7`은 구형 비-CAN-FD 현대/기아 6개 차종 전용으로 CAN-FD 아이오닉 5 N에서는 `self.bosch = None` 런타임 미실행 no-op.)*
+  - **반영 유지**: `1aebc9dc` (`log.capnp` `atcLaneChange @38` + ATC 시작 차선변경 전용 음성 안내 — `DH_TBT_ADMIT_NEW`에서 `self.tbt_lane_input = True` 연동), `94c18aa7` (`selfdrived` CPU 코어 6 복원 — 기동 초기 `commIssueAvgFreq` 23건 해소), `6da07a15`/`b03fa205` (단속카메라·방지턱 설정 감속 곡선), `3efb002e` (현대 `card`/`carcontroller`/`hyundai_kick` 페이즈 타이밍), `dfcb8ec0` (경로 턴 5초 선행 프리뷰).
+- **12/9~12/11 실주행 로그(`00000491`~`00000494`, 83세그먼트 `20.97 km`, 인게이지 회전 37개 에피소드) 5대 좌/우회전 개선**:
+  - **`[T1]` 연석 점선 회전 차단 해소 (`desire_helper.py`)**: `_confirmed_outer_lane`에 실제 주행 가능 외측 차로 검증(`side.lane_available or abs(roadEdges[idx].y[0]) >= 3.3`) 추가 — `EP#15`/`EP#18` 연석(`+1.9~2.4 m`) 옆 점선(`RL=10`)에서 `turnRight`가 차단되던 문제 해소(실제 2차로 오회전 차단 보존).
+  - **`[T2]` 코너 조기 쏠림 & 6.5초 모델 회전 망각 해소 (`desire_helper.py`)**: 비전 코너 개방 게이트를 `td <= 34 m` & (`re1_8 - re1_0 >= 2.0`, 우 `>= 5.5 m` / 좌 `<= -7.0 m`, 폴백 `max(26 m, 1.5 s)`)로 엄격화(`EP#02/11/17` 39~41 m 조기 꺾임 제거) + `TurnPulse`를 직진 대기 중(`|steer| < 20°`, `yaw < 15°`)에만 `3.5 s` 주기 `0.15 s`(3프레임) + 정차(`>= 2.0 s`) 후 출발 즉시 리프레시로 정밀화(`EP#17/25` 6.5초 모델 펴짐 해소).
+  - **`[T3]` 광폭 좌회전·회전교차로 탈출 해제 (`desire_helper.py`)**: `peak >= 55°`, `yaw >= 38°`, `|steer| <= 25°`, `yr10 < 4°/s` `0.45 s` 유지 시 `turn_done` 해제 추가(`EP#01/14/21/26/27` 탈출 후 3~10초 잔류 해소).
+  - **`[T4a]` 코너 탈출 가속 응답성 & 연속 턴 격리 (`carrot_serv.py`, `MINOR-2` 반영)**: Apex-Unwind `peak >= 55°`, `<= 85%`, `yr15 < 0.80*yr5` 완화 + `turn_done` 완료 직후(`desire == none`, `|steer| <= 35°`) 잔여 `hda_atc`/`atc`/`vturn` 즉시 해제(`_unwind_turn_type` 일치 + `td <= min(45, last + 15)` 가드, 동일 방향 연속 턴 리셋 `+15 m`, `atc2` 보존).
+  - **`[T4b]` 수동 깜박이 90° 급회전 세션 래치 전환 (`desire_helper.py`, `MAJOR-1` 반영)**: 수동 깜박이(`_manual_driver_enabled`, TBT 자동 차선변경 제외) `laneChangeStarting` 중 `30 km/h` 미만·`50°` 이상 조향 시 `_manual_turn_promo_dir`를 세션 래치해 `turn`으로 전환·유지(깜박이 해제/디스인게이지/`turn_done`/`>= 40 km/h` 시 무조건 초기화, `EP#34` 해소).
+- **`MAJOR-2` 실기기 `/data/params/d` 드리프트 5건 복구 (`192.168.45.249`)**:
+  - `AtcPreLaneChange: 1 → 0`, `VehicleNaviAtcPreLaneChange: 1 → 0`, `VehicleNaviAtcSeparateSettings: 1 → 0`, `LongitudinalPersonality: 0 → 1`, `AutoNaviSpeedDecelRate: 110 → 80` (`VehicleNaviRouteDrive=1`, `AutoTurnControlSpeedTurn=20` 유지).
 
 ### `v7.0 → v7.1` (`9d31cb1`, 2026-12-09 — `carrot-wip` `f8c42651` 리베이스 + 업스트림 흡수 커스텀 기능 대거 제거 + 12/9 54세그먼트 로그 점검 + Carbon `high` 감사 최종 `CONFIRM`)
 - **2026-12-09 실주행 로그(`0000048f` 19seg + `00000490` 35seg = 54세그먼트, `8.62 km`) 점검**:
@@ -156,10 +169,10 @@
 
 ---
 
-## 5. 다음 주행 테스트 체크리스트 (`v7.1` + `f8c42651` 실차 검증용)
+## 5. 다음 주행 테스트 체크리스트 (`v7.3` + `693fb448` / `dfcb8ec0` 실차 검증용)
 
-1. **주행 전 Comma 4 1회 재부팅 필수**: `/data/openpilot/prebuilt` 마커가 제거된 상태이므로 재부팅 시 `launch_chffrplus.sh`가 C++ `params_keys.h`와 `car.capnp`(`@141..@145`)를 자동 재빌드하고 모든 데몬을 최신 `f8c42651 + v7.1`로 기동함.
-2. **업스트림 `NaviTurn` 시내 좌/우회전 (`VehicleNaviRouteDrive=1`)**: 시내 45°~135° 좌/우회전이 업스트림 네이티브 `NaviTurn`으로 정상 감지되고, 기존 `0000048f--16` 회전교차로 및 오프패스 스텁에서의 우회전 오발행이 사라졌는지 확인.
-3. **고속도로 IC/JC NOO 분기 & 경로 취소 안전 (`MAJOR-1` 검증)**: 고속도로 진입 시 2,000 m 조기 차선변경·80 km/h 분기 감속·`0x4DC` 램프 감속이 정상 동작하며, 주행 중 순정 내비 경로 취소·재탐색 시 잔류 분기 오발행 없이 즉시 해제되는지 확인.
-4. **조기 교차로 깜박이 (`85~110 m`) · 전용 회전 포켓 · 90° 궤적 & 탈출 가속**: `AtcPreLaneChange=0` + `LongitudinalPersonality=1` 상태에서 조기 깜박이, `0.30 s` 포켓 점선 언래치, `PR #608 turn_done`, 코너 탈출 가속이 매끄럽게 유지되는지 확인.
-5. **업스트림 `BluetoothTap` 공존 확인**: 핸들/블루투스 3회 깜박이 및 차선변경 홀드 기능과 L/R TBT 자동 차선변경이 충돌 없이 정상 동작하는지 확인.
+1. **주행 전 Comma 4 1회 재부팅 필수**: `/data/openpilot/prebuilt` 마커가 제거된 상태이므로 재부팅 시 `launch_chffrplus.sh`가 C++ `log.capnp`(`atcLaneChange @38`), `car.capnp`(`@142..@145`), `params_keys.h`를 자동 재빌드하고 `selfdrived`를 CPU 코어 6(`94c18aa7`)에 배치해 기동 초기 `commIssueAvgFreq` 없이 기동함.
+2. **연석 점선 교차로 우/좌회전 (`[T1]`) & 조기 쏠림·정차 출발 (`[T2]`)**: 우측 연석 옆 점선(`RL=10`)에서 우회전이 차단되지 않는지, 39~41 m 앞 조기 연석 쏠림이 사라졌는지, 신호 대기 후 출발 및 저속 서행 중 6.5초 회전 풀림 없이 궤적을 유지하는지 확인.
+3. **광폭 좌회전 탈출 해제 (`[T3]`) & 코너 탈출 재가속 (`[T4a]`)**: 완만한 광폭 좌회전·회전교차로 탈출 직후 `turnLeft/Right`가 즉시 꺼지는지, 회전 완료 후 `20 km/h` 잔류 없이 자연스럽게 재가속되는지 확인.
+4. **수동 깜박이 90° 급회전 (`[T4b]`) & ATC 전용 음성 안내 (`1aebc9dc`)**: `30 km/h` 미만 수동 깜박이 급회전 시 끊김 없이 `turn`으로 전환되는지, ATC 자동 차선변경 시작 시에만 음성 안내가 나오고 수동/블루투스 변경에서는 무음인지 확인.
+5. **복구된 파라미터 체감 확인 (`MAJOR-2`)**: `AtcPreLaneChange=0` / `VehicleNaviAtcPreLaneChange=0` / `VehicleNaviAtcSeparateSettings=0` / `LongitudinalPersonality=1` / `AutoNaviSpeedDecelRate=80` 상태에서 고속도로 NOO `TbtBlinker` 차선변경 및 부드러운 감속 정상 동작 확인.
