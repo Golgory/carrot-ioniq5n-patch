@@ -11,11 +11,14 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v7.2`)
+## 포함 패치 내역 (`v7.3`)
+- **`v7.3` Gemini 4 Carbon (`high`) `v7.2` 감사 반영 (`desire_helper.py`, `carrot_serv.py`)**:
+  - **`MAJOR-1` 수동 깜박이 급회전 전환(`T4b`) 세션 래치 보강 (`desire_helper.py`)**: `_manual_turn_promo_dir`를 `_manual_driver_enabled`(TBT 자동 차선변경 제외) 하에 세션 래치하여 `Frame N+1`에서 `lane_change`/`none`으로 되돌아가는 현상을 원천 차단하고, 깜박이 해제·개입해제·`turn_done`·`40 km/h` 이상 시 즉시 초기화.
+  - **`MINOR-2` 연속 회전 1프레임 잔류 방지 (`carrot_serv.py`)**: `get_effective_curve_lower_limit`의 `_post_turn_cleared`에 `_unwind_turn_type` 일치 및 `xDistToTurn <= min(45 m, _unwind_turn_last_td + 15 m)` 가드를 추가하고, 동일 방향 연속 턴 리셋 점프를 `+20 m → +15 m`로 정밀화.
 - **`v7.2` 업스트림 `dfcb8ec0` 반영(타 차종 Tesla `#620` 제외) & 12/11 83세그먼트(`20.97 km`) 좌/우회전 실차 개선 (`desire_helper.py`, `carrot_serv.py`)**:
-  - **업스트림 최신 커밋 반영 (`1aebc9dc`, `94c18aa7`, `6da07a15`, `3efb002e`, `b03fa205`, `dfcb8ec0`, `d76101f7`) & 타 차종(Tesla Gen2 `#620`) 제거**:
+  - **업스트림 최신 커밋 반영 (`1aebc9dc`, `94c18aa7`, `6da07a15`, `3efb002e`, `b03fa205`, `dfcb8ec0`) & 타 차종(Tesla Gen2 `#620`) 제거**:
     - `desire_helper.py` `DH_TBT_ADMIT`를 `1aebc9dc` (`self.tbt_lane_input`)에 연동해 ATC 시작 차선변경에만 음성 안내 적용.
-    - `94c18aa7` (`selfdrived` CPU core 6 복원)으로 기동 초기 `commIssueAvgFreq` 해소, `dfcb8ec0` 경로 턴 5초 선행 프리뷰, `d76101f7` 현대 Bosch 레이더 스캔 유예 반영.
+    - `94c18aa7` (`selfdrived` CPU core 6 복원)으로 기동 초기 `commIssueAvgFreq` 해소, `dfcb8ec0` 경로 턴 5초 선행 프리뷰, `6da07a15`/`b03fa205` 단속카메라·방지턱 설정 감속 곡선 반영. *(업스트림 Bosch MRRevo14F `#618` `d76101f7`은 구형 비-CAN-FD 현대/기아 차량 전용으로 CAN-FD 아이오닉 5 N에서는 런타임 미실행 no-op.)*
   - **실차 37개 좌/우회전 에피소드 기반 5대 회전 완성도 개선**:
     - **`[T1]` 연석 점선 회전 차단 해소 (`desire_helper.py`)**: `_confirmed_outer_lane`에 실제 외측 차로 존재 검증(`side.lane_available` 또는 `|roadEdge[0]| >= 3.3 m`)을 추가해 연석(`2.1 m`) 옆 점선(`RL=10`)에서 우/좌회전 `desire`가 차단되던 문제 해소.
     - **`[T2]` 코너 조기 쏠림 & 6.5초 모델 회전 망각 해소 (`desire_helper.py`)**: 비전 코너 개방 게이트를 실제 코너 수준(`td <= 34 m`, 우 `re1_8 >= 5.5 m` / 좌 `re0_8 <= -7.0 m`, 변화량 `>= 2.0 m`, 폴백 `max(26 m, 1.5 s)`)으로 엄격화하고, `TurnPulse`를 직진 대기 중(`|steer| < 20°`, `yaw < 15°`)에만 `3.5 s` 주기 `0.15 s`(3프레임) + 정차 출발 즉시 리프레시로 정밀화.

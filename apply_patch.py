@@ -2,13 +2,25 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN Highway NOO, 5-Gate Safe Auto-LC & UX Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v7.3 Upgrades (Gemini 4 Carbon high v7.2 audit MAJOR-1/MAJOR-2 + MINOR-1/MINOR-2 fixes):
+  - MAJOR-1 (desire_helper.py — [T4b] Session-Latched Manual Sharp-Turn Promotion):
+      * Session-latch _manual_turn_promo_dir under _manual_driver_enabled (excluding TBT auto-LC) so
+        manual sharp turns (< 30 km/h, |steer| >= 50 deg in blinker direction) stay latched in
+        maneuver_type="turn" across Frame N+1..exit instead of reverting to lane_change/none, while
+        clearing unconditionally on blinker off, disengage, turn_disable_count > 0, or v_ego >= 40 km/h.
+  - MINOR-2 (carrot_serv.py — Back-to-Back Turn Reset Hygiene):
+      * Guard _post_turn_cleared in get_effective_curve_lower_limit with _unwind_turn_type match and
+        xDistToTurn <= min(45.0, _unwind_turn_last_td + 15.0), and tighten same-direction dogleg reset
+        jump from +20.0 m -> +15.0 m (eliminating 1-frame 0.10 s floor lag).
+
 v7.2 Upgrades (carrot-wip dfcb8ec0 rebase w/o Tesla #620 + 12/11 83-seg 20.97 km real-drive turn fixes):
   - UPSTREAM SYNC (dfcb8ec0, excluding non-Ioniq5N Tesla Gen2 #620):
       * Update desire_helper.py DH_TBT_ADMIT anchor for upstream 1aebc9dc (self.tbt_lane_input) so
         ATC-initiated TBT auto-LC plays the lane-change speech while manual/Bluetooth stays silent.
       * Benefits from upstream 94c18aa7 (selfdrived CPU core 6 — fixes startup commIssueAvgFreq),
-        dfcb8ec0 (5s route turn preview), 6da07a15 (configured camera/bump curves), d76101f7 (Bosch
-        radar incomplete-scan grace), and 3efb002e (card/hyundai phase timing).
+        dfcb8ec0 (5s route turn preview), 6da07a15/b03fa205 (configured camera/bump curves), and
+        3efb002e (card/hyundai phase timing). (Upstream Bosch MRRevo14F #618 d76101f7 applies only
+        to legacy non-CAN-FD Hyundai/Kia cars and is a strict runtime no-op on CAN-FD Ioniq 5 N.)
   - REAL-DRIVE LEFT/RIGHT TURN FIXES (from 00000491..00000494, 37 engaged turn episodes):
       * [T1] desire_helper.py (_confirmed_outer_lane): Require an actual drivable outer lane
         (side.lane_available or abs(roadEdge[0]) >= 3.3 m) so dashed curb/shoulder paint (RL=10,
@@ -277,7 +289,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.11-ioniq5n-v7.2"
+PATCH_VERSION = "2026.12.11-ioniq5n-v7.3"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -1279,7 +1291,10 @@ CARROT_SERV_TURN_FLOOR_METHOD = """  def get_effective_curve_lower_limit(self, s
         _sm_desire = ""
     _post_turn_cleared = (
       _atc in ("turn left", "turn right")
+      and _atc == getattr(self, "_unwind_turn_type", "")
       and getattr(self, "_unwind_had_turn_peak", False)
+      and math.isfinite(_td_now)
+      and _td_now <= min(45.0, getattr(self, "_unwind_turn_last_td", 999.0) + 15.0)
       and _steer_prev <= 35.0
       and _sm_desire == "none"
     )
@@ -1380,7 +1395,7 @@ CARROT_SERV_SPEED_SOURCES_NEW = """    _eff_curve_floor = self.get_effective_cur
     _uw_td = float(self.xDistToTurn)
     _uw_in_atc_turn = self.atcType in ("turn left", "turn right")
     if (not _uw_in_atc_turn or self.atcType != getattr(self, "_unwind_turn_type", "") or
-        not math.isfinite(_uw_td) or _uw_td > getattr(self, "_unwind_turn_last_td", 999.0) + 20.0):
+        not math.isfinite(_uw_td) or _uw_td > getattr(self, "_unwind_turn_last_td", 999.0) + 15.0):
       self._unwind_had_turn_peak = False
     if _uw_in_atc_turn and _uw_abs >= 55.0:
       self._unwind_had_turn_peak = True
@@ -1579,6 +1594,7 @@ DH_INIT_NEW = """    self.tbt_lane_signal = False  # [IONIQ5N_V50_DH_INIT]
     self._turn_pulse_frames = 0
     self._turn_pulse_wait_s = 0.0
     self._turn_gentle_end_confirm = 0
+    self._manual_turn_promo_dir = BLINKER_NONE
     self.patchCanLeftAtcAutoLc = True
     self.patchCanSideSafeGapSec = 0.9
     self.patchCanKickEnabled = False"""
@@ -1815,6 +1831,14 @@ DH_DASHED_CLEAR_NEW = """    _is_left_atc = (blinker_state == BLINKER_LEFT) if s
         _atc_turn_early_block = True
     if _atc_no_enterable_lane or _atc_wrong_lane_turn or _atc_turn_early_block:
       desire_enabled = False
+    _promo_dir_chk = getattr(self, "_manual_turn_promo_dir", BLINKER_NONE)
+    if (_promo_dir_chk != BLINKER_NONE and (
+      not lateral_active or not _manual_driver_enabled or not desire_enabled or side is None or
+      blinker_state != _promo_dir_chk or self.turn_disable_count > 0 or self.desire_disable_count > 0 or
+      self.lane_change_timer > LANE_CHANGE_TIME_MAX or trailer_maneuver_blocked or
+      not math.isfinite(v_ego) or v_ego >= (40.0 / 3.6)
+    )):
+      self._manual_turn_promo_dir = BLINKER_NONE
     atc_dashed_clear = (
       (atc_lane_change_only or self.atc_pre_lane_move) and not _atc_no_enterable_lane and _atc_dir_allowed and side is not None and _lamp_ok and
       self.lane_change_state == LaneChangeState.preLaneChange and self.laneChangeNeedTorque == 0 and
@@ -1873,16 +1897,30 @@ DH_MANUAL_TURN_PROMO_OLD = """      if self.maneuver_type == "lane_change" and n
       ):
         self.maneuver_type = "turn"
         self.lane_change_state = LaneChangeState.off"""
-DH_MANUAL_TURN_PROMO_NEW = """      _mst_steer = float(getattr(carstate, "steeringAngleDeg", 0.0))  # [IONIQ5N_V72_MANUAL_TURN_PROMO]
+DH_MANUAL_TURN_PROMO_NEW = """      _mst_steer = float(getattr(carstate, "steeringAngleDeg", 0.0))  # [IONIQ5N_V73_MANUAL_TURN_PROMO]
+      _promo_dir = getattr(self, "_manual_turn_promo_dir", BLINKER_NONE)
+      if (_promo_dir != BLINKER_NONE and (
+        not _manual_driver_enabled or not desire_enabled or side is None or
+        blinker_state != _promo_dir or self.turn_disable_count > 0 or
+        trailer_maneuver_blocked or not math.isfinite(v_ego) or v_ego >= (40.0 / 3.6)
+      )):
+        _promo_dir = BLINKER_NONE
       _manual_sharp_turn = (
-        driver_enabled and self.maneuver_type == "lane_change" and
+        _manual_driver_enabled and desire_enabled and side is not None and
+        not trailer_maneuver_blocked and self.turn_disable_count == 0 and
+        self.maneuver_type == "lane_change" and
         self.lane_change_state == LaneChangeState.laneChangeStarting and
         math.isfinite(v_ego) and v_ego < (30.0 / 3.6) and math.isfinite(_mst_steer) and (
           (blinker_state == BLINKER_LEFT and _mst_steer >= 50.0) or
           (blinker_state == BLINKER_RIGHT and _mst_steer <= -50.0)
         )
       )
-      if _manual_sharp_turn or (self.maneuver_type == "lane_change" and new_type == "turn" and self.lane_change_state not in (
+      if _manual_sharp_turn:
+        _promo_dir = blinker_state
+      self._manual_turn_promo_dir = _promo_dir
+      if _promo_dir != BLINKER_NONE:
+        new_type = "turn"
+      if _manual_sharp_turn or _promo_dir != BLINKER_NONE or (self.maneuver_type == "lane_change" and new_type == "turn" and self.lane_change_state not in (
         LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting
       )):
         self.maneuver_type = "turn"
