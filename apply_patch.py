@@ -3838,7 +3838,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("desire:pre_signal_1.0s", lambda t: replace_once(t, DH_TBT_ADMIT_OLD, DH_TBT_ADMIT_NEW, "[IONIQ5N_V72_PRE_SIGNAL]")),
                     ("desire:left_auto_lc", lambda t: replace_once(t, DH_MANUAL_LEFT_OLD, DH_MANUAL_LEFT_NEW, "[IONIQ5N_V60_LEFT_AUTO]")),
                     ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V60_SAFE_GATE]")),
-                    ("desire:manual_turn_promo", lambda t: replace_once(t, DH_MANUAL_TURN_PROMO_OLD, DH_MANUAL_TURN_PROMO_NEW, "[IONIQ5N_V72_MANUAL_TURN_PROMO]")),
+                    ("desire:manual_turn_promo", lambda t: replace_once(t, DH_MANUAL_TURN_PROMO_OLD, DH_MANUAL_TURN_PROMO_NEW, "[IONIQ5N_V73_MANUAL_TURN_PROMO]")),
                     ("desire:seal_bypass", lambda t: replace_once(t, DH_SEAL_BYPASS_OLD, DH_SEAL_BYPASS_NEW, "[IONIQ5N_V60_NO_BYPASS]")),
                     ("desire:turn_pulse", lambda t: replace_once(t, DH_TURN_PULSE_OLD, DH_TURN_PULSE_NEW, "[IONIQ5N_V72_TURN_PULSE]")),
                 ],
