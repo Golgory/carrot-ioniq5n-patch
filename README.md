@@ -11,7 +11,12 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v7.3`)
+## 포함 패치 내역 (`v7.4`)
+- **`v7.4` 업스트림 `960874fd` 리베이스(타 차종 Tesla `#620` 원복) & 12/11 189세그먼트(`117.61 km`) 고속도로 차선변경 데드락·회전 진입 개선 (`carstate.py`, `carrot_serv.py`, `desire_helper.py`)**:
+  - **타 차종 원복 & 최신 당근파일럿(`960874fd`) 반영**: 로컬 `693fb448` 리버트 커밋을 제거하고 순정 `origin/carrot-wip`(`960874fd`, Tesla Gen2 `#620` 포함, PR #622 `AtcPreLaneChange` 제거·`fc3d9d14` 반대조향 ATC 취소·`a5350e34`/`4f5d82ff` 경로 커브 감속 개선)으로 복구·업데이트하여 향후 `[git pull]` fast-forward 충돌 원천 차단.
+  - **`[L1]` 고속도로 `2,000 m` 차선변경 데드락 해소 (`carstate.py`)**: `0x4A3`/`0x364` `LinkClass == 1` 수신 시 `ret.naviMotorway = True`를 설정하여 `signal_road_policy.confirmed_highway()` 및 `blink_source.py`가 고속도로를 정상 인식(`350 m` 오클램프·25~43초 `우측 차선이 안전한지 확인` 데드락 해소).
+  - **`[T2-v7.4]` 대형 교차로 조기 회전 진입 보강 & `<=50 m` 포켓 언래치 차단 (`desire_helper.py`, `carrot_serv.py`)**: `carrot_serv.py` 점선 포켓 언래치를 `xDistToTurn > 50 m`로 제한(`497--126` 45 m 교차로 점선 오전환 방지), 비전 코너 개방 게이트 상한을 `34 m → 44 m`(엄격 기하 임계 + `<= 44 m` 동방향 `|조향| >= 25°` 진입 트리거)로 보완(`497--124`, `497--126` 40~43 m 지연 진입 해소).
+  - **`[T4b-v7.4]` 저속(`<30 km/h`) 수동 급회전 즉시 전환 (`desire_helper.py`)**: 수동 깜박이(`_manual_driver_enabled`) `30 km/h` 미만·동방향 `45°` 이상 조향 시 `off`/`preLaneChange`/`laneChangeStarting` 전 상태에서 세션 래치 `turn`으로 전환(`497--124` 14~16 km/h 역방향 조향 저항 해소).
 - **`v7.3` Gemini 4 Carbon (`high`) `v7.2` 감사 반영 (`desire_helper.py`, `carrot_serv.py`)**:
   - **`MAJOR-1` 수동 깜박이 급회전 전환(`T4b`) 세션 래치 보강 (`desire_helper.py`)**: `_manual_turn_promo_dir`를 `_manual_driver_enabled`(TBT 자동 차선변경 제외) 하에 세션 래치하여 `Frame N+1`에서 `lane_change`/`none`으로 되돌아가는 현상을 원천 차단하고, 깜박이 해제·개입해제·`turn_done`·`40 km/h` 이상 시 즉시 초기화.
   - **`MINOR-2` 연속 회전 1프레임 잔류 방지 (`carrot_serv.py`)**: `get_effective_curve_lower_limit`의 `_post_turn_cleared`에 `_unwind_turn_type` 일치 및 `xDistToTurn <= min(45 m, _unwind_turn_last_td + 15 m)` 가드를 추가하고, 동일 방향 연속 턴 리셋 점프를 `+20 m → +15 m`로 정밀화.
