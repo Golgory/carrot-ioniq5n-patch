@@ -1,9 +1,9 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-16 23:00 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.16-ioniq5n-rust-v1.1"` (`apply_rust_patch.py`, SHA-256 `7ad85b8988b9ed723e0b55d4a19751116225dfc1a331ab43eb456b5620d1924e`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.45.30` 배포·빌드 완료)
-- **기반 오픈파일럿 브랜치 전환**: `carrot-wip` (Python) → **`ajouatom/openpilot` `bin9208/carrot-rust-dev`** (`234468f26e44dfff164b49b88ff615f9fde618f1`, Rust 1.94 코어 데몬, `542` 기본 크레이트 + `v1.1` 증분 릴리즈 빌드 완료, `/data/params_backup_20261216_v74.tar.gz` `113,523 B` 백업 보관)
-- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 제로트러스트 재검증 `CONFIRM`** (Critical `0` / Major `0` / Minor `0`, 1차 감사 `v1.0`의 6 Major + 5 Minor 전항목 해결 및 회귀 0, SHA-256 일치, `--check` `0 ready / 96 already / 0 failed`, `34/34` 리버스 패치 HEAD 일치, `0 unsafe`, 7개 크레이트 단위 테스트 **`372/372` PASS**, 신규 ARM64 ELF 5종 및 `NEW_MSG_4DC` DBC·실차 `/data/params/d` 검증 완료)
+- **최종 갱신일**: 2026-12-17 00:34 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.16-ioniq5n-rust-v1.2"` (`apply_rust_patch.py`, SHA-256 `c120c6580264e1378bba42855b504fbe619d1a927e12059db1f13567a2c060a0`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.45.30` 배포·빌드·기동 완료)
+- **기반 오픈파일럿 브랜치 전환**: `carrot-wip` (Python) → **`ajouatom/openpilot` `bin9208/carrot-rust-dev`** (`234468f26e44dfff164b49b88ff615f9fde618f1`, Rust 1.94 코어 데몬, `v1.2` 71-크레이트 릴리즈 빌드 완료, `/data/params_backup_20261216_v74.tar.gz` `113,523 B` 백업 보관)
+- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 제로트러스트 감사 `CONFIRM`** (Critical `0` / Major `0` / Minor `0` / Info `3`, SHA-256 일치, `--check` `0 ready / 122 already / 0 failed`, `41/41` 파일 HEAD 리플레이 일치, `0 unsafe`, 21개 개인 설정 전부 `PATCH_EXP` (`패치(실험)`) 전용 탭 등록 및 실배선 검증, 10개 크레이트 단위 테스트 **`474/474` PASS**, 경고 0건, 신규 ARM64 ELF 6종 및 `NEW_MSG_4DC` DBC·`:7000/api/settings` 실응답 검증 완료)
 - **사용자 운영 선호**:
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
   - N16 v8 모델: 외장 장치(Jetson/eGPU) 전용이므로 패스 확정.
@@ -21,12 +21,24 @@
 | **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`bin9208/carrot-rust-dev`**, 순정 커밋 **`234468f2`** (전 핵심 데몬 100% Rust 1.94, `#![forbid(unsafe_code)]`, `rust/tools/device_build.sh`로 기기 내 오프라인 컴파일) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
 | **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_rust_patch.py`** [현행 Rust용], `apply_patch.py` [레거시 Python용], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
-| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**34개** 파일 수정, `96 ops`, `--revert` 및 `rust/bin/radarcan-dbc/hyundai_canfd_generated.dbc` 자동 동기화 지원) |
+| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**41개** 파일 수정, `122 ops`, `--revert` 및 `rust/bin/radarcan-dbc/hyundai_canfd_generated.dbc` 자동 동기화 지원) |
 | **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.1`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2`)
+
+### `rust-v1.2` (2026-12-17 — 21개 개인 설정 전부 `패치(실험)` 전용 탭 통합 + 클린 `mici` HUD·자동추월·고속 SR 등 전항목 Rust 실배선 + Carbon `high` 1차 `CONFIRM`)
+- **전용 개인 설정 탭 `"패치(실험)"` (`PATCH_EXP`) 단일 통합**:
+  - `openpilot/common/params_keys.h`에 21개 영구 파라미터 등록 및 `openpilot/selfdrive/carrot_settings.json`의 전용 탭 `"패치(실험)"` 4개 소그룹(`순정 CAN 보강`, `고속도로 NOO·램프`, `고속도로 자동 추월`, `커브·조향·화면 튜닝`)에 **21개 전항목 통합** (순정 탭 누수 0건, 중복 0건, `:7000/api/settings` 실응답 `ok=True`, 21항목 확인).
+- **미이식 개인 패치 기능 전체 Rust 실배선 (데드 설정 0건, `0 unsafe`)**:
+  1. **클린 Comma 4 `mici` HUD (`PatchCanCleanMiciHud`) + 청색 버스차선 (`ui-application`)**: `speed_bg.png` 물결 무늬 제거, 하단 좌측 정돈 속도 카드(`186×122`) + `"레인모드"/"레인리스"` 필 + 우측 상단 `[L / R]` 차선 종류 배지 + 우측 수직 타깃/커브 속도 필 + 경량 `CPU°C / SR` + 비중첩 인디케이터 배너, 버스전용차로(`code >= 30`) 하늘색 렌더링.
+  2. **5중 안전게이트 고속도로 자동 추월 (`PatchCanAutoOvertakeEnable/Return/MinSpeed/SpeedDiff/BlockDist`, `blink`)**: 고속도로 본선 저속 앞차(4초 지속) 추월 + 5중 게이트 + 분기 2 km 하드 금지 + 1.5초 예고 + 추월 완료 6초 후 우측 안전 복귀, `tbt_lane_request` 정식 연동.
+  3. **좌측 TBT 토글 & 속도비례 측전방 안전간격 (`PatchCanLeftAtcAutoLc`, `PatchCanSideSafeGapSec`, `blink`)**: 좌측 TBT 개별 ON/OFF 및 `max(12 m, v_ego * gap_sec)` + 3초 예측 간격 적용.
+  4. **저속(`<30 km/h`) 수동 급회전 `[T4b]` (`PatchCanLowSpeedManualTurn`, `desire` + `drivingd`)**: `>=50°` 수동 깜박이 턴 세션 래치(TBT 자동 차선변경 격리, 토글 OFF/해제/`>=40 km/h` 시 깔끔 해제).
+  5. **고속 SR 배율 (`SteerRatioHighSpeedRate`, `controlsd`)**: `40~150 km/h` 선형 SR 배율(`100` 기본/무변화, 미설정/범위 외 안전 폴백 `100.0`).
+  6. **클러스터 점선·안전 레이더 보강 & 국도 급커브 (`PatchCanClusterDashedLine`, `PatchCanClusterRadarObjects`, `PatchCanNonHighwayCurve`, `PatchCanNooArmDist`, `card`)**: `PatchCanClusterRadarObjects`는 `side_radar` 안전 모드 `1`만 사용(고정 테스트 차량 모드 `2` 진입 원천 차단), `LC==5 && speed <= 55 km/h` 국도 급커브 게이트.
+- **검증 결과**: 10개 크레이트 단위 테스트 **`474/474` PASS** (경고 0건), `device_build.sh` 71개 크레이트 릴리즈 빌드 및 자동 기동 완료, **Gemini 4 Carbon (`high`) 1차 감사 `CONFIRM` (0 Critical / 0 Major / 0 Minor)**.
 
 ### `rust-v1.0 → rust-v1.1` (2026-12-16 — `bin9208/carrot-rust-dev` `234468f2` 전환 + 아이오닉 5 N 핵심 기능 전체 Rust 이식 + Carbon `high` 2차 `CONFIRM`)
 - **아키텍처 전환 (`carrot-wip` Python → `bin9208/carrot-rust-dev` Rust 1.94)**:

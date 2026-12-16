@@ -30,19 +30,24 @@ Usage:
   python3 apply_rust_patch.py [--check | --revert] [--root /data/openpilot]
 """
 import argparse
+import json
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.16-ioniq5n-rust-v1.1"
+PATCH_VERSION = "2026.12.16-ioniq5n-rust-v1.2"
 
 PATCHED_FILES = [
     "opendbc_repo/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc",
     "opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc",
     "opendbc_repo/opendbc/car/car.capnp",
+    "openpilot/common/params_keys.h",
+    "openpilot/selfdrive/carrot_settings.json",
     "rust/crates/card/src/brands/hyundai/ccnc_display.rs",
+    "rust/crates/card/src/brands/hyundai/controller_fd.rs",
+    "rust/crates/card/src/brands/hyundai/controller_hud.rs",
     "rust/crates/card/src/brands/hyundai/parser_inputs.rs",
     "rust/crates/card/src/brands/hyundai/monitor.rs",
     "rust/crates/card/src/brands/hyundai/state_canfd.rs",
@@ -65,14 +70,17 @@ PATCHED_FILES = [
     "rust/crates/blink/src/display.rs",
     "rust/crates/blink/src/source.rs",
     "rust/crates/drivingd/src/indicator.rs",
+    "rust/crates/drivingd/src/parameters.rs",
     "rust/crates/desire/src/types.rs",
     "rust/crates/desire/src/helper.rs",
+    "rust/crates/controlsd/src/controller.rs",
     "rust/crates/ui-core/src/indicator_display.rs",
     "rust/crates/ui-application/src/indicator_display.rs",
     "rust/crates/ui-application/src/mici/onroad/model_renderer/mod.rs",
     "rust/crates/ui-application/src/mici/onroad/model_renderer/drawing.rs",
     "rust/crates/ui-application/src/mici/onroad/hud/renderer.rs",
     "rust/crates/ui-application/src/mici/onroad/hud/renderer/panel.rs",
+    "rust/crates/ui-application/src/mici/onroad/hud/renderer/side.rs",
 ]
 
 # --- 1. DBC 0x4DC ---
@@ -578,6 +586,8 @@ pub struct CurveConfig {
     pub patch_can_ramp_4dc_enable: bool,
     pub patch_can_arterial_fork_angle: f64,
     pub patch_can_dist_offset_m: f64,
+    pub patch_can_non_highway_curve: bool,
+    pub patch_can_noo_arm_dist: f64,
 }
 
 impl Default for CurveConfig {
@@ -593,6 +603,8 @@ impl Default for CurveConfig {
             patch_can_ramp_4dc_enable: true,
             patch_can_arterial_fork_angle: 28.0,
             patch_can_dist_offset_m: 0.0,
+            patch_can_non_highway_curve: false,
+            patch_can_noo_arm_dist: 600.0,
         }
     }
 }
@@ -624,6 +636,8 @@ impl CurveConfig {
             patch_can_ramp_4dc_enable: read_patch_int(params, "PatchCanRamp4dcEnable", 1) != 0,
             patch_can_arterial_fork_angle: f64::from(read_patch_int(params, "PatchCanArterialForkAngle", 28).clamp(15, 45)),
             patch_can_dist_offset_m: f64::from(read_patch_int(params, "PatchCanDistOffsetM", 0).clamp(-30, 30)),
+            patch_can_non_highway_curve: read_patch_int(params, "PatchCanNonHighwayCurve", 0) != 0,
+            patch_can_noo_arm_dist: f64::from(read_patch_int(params, "PatchCanNooArmDist", 600).clamp(300, 1000)),
         })
     }
 }"""
@@ -1146,7 +1160,9 @@ CURVE_OUT_FN_OLD = """        let road_allowed = hda_fresh && matches!(link_clas
             ..CurveOutput::default()
         };"""
 
-CURVE_OUT_FN_NEW = """        let road_allowed = hda_fresh && matches!(link_class, 1 | 2);
+CURVE_OUT_FN_NEW = """        let road_allowed = hda_fresh
+            && (matches!(link_class, 1 | 2)
+                || (self.config.patch_can_non_highway_curve && link_class == 5));
         let mut out = CurveOutput {
             route_active: self.route_active,
             route_state: self.route_state,
@@ -1240,7 +1256,10 @@ CURVE_NO_EARLY_RET_NEW = """                out.junction_distance = (best.start 
 CURVE_RAMP_PROMO_OLD = """            if ramp_armed {
                 candidates_raw.extend(self.ramp_curves.iter().map(|&c| (c, true)));
             }"""
-CURVE_RAMP_PROMO_NEW = """            let noo_exit_armed = self.config.patch_can_atc_enable
+CURVE_RAMP_PROMO_NEW = """            if link_class == 5 && self.config.patch_can_non_highway_curve {
+                candidates_raw.retain(|(c, _)| c.speed <= 55.0);
+            }
+            let noo_exit_armed = self.config.patch_can_atc_enable
                 && self.config.patch_can_ramp_4dc_enable
                 && pos_live
                 && hda_fresh
@@ -1250,7 +1269,7 @@ CURVE_RAMP_PROMO_NEW = """            let noo_exit_armed = self.config.patch_can
                 && self.turns.iter().any(|t| {
                     !t.is_city_turn
                         && matches!(t.fow, 3 | 5 | 7)
-                        && (0.0..=600.0).contains(&(t.target - total_distance))
+                        && (0.0..=self.config.patch_can_noo_arm_dist).contains(&(t.target - total_distance))
                 });
             if ramp_armed || (self.config.ramp_control && noo_exit_armed) {
                 candidates_raw.extend(self.ramp_curves.iter().map(|&c| (c, true)));
@@ -1361,7 +1380,7 @@ CM_SETTINGS_DEF_NEW = """const fn default_three() -> f64 {
     3.0
 }
 const fn default_noo_fork_max() -> f64 {
-    90.0
+    80.0
 }
 const fn default_noo_arm_dist() -> f64 {
     600.0
@@ -1400,7 +1419,7 @@ CM_SETTINGS_READ_OLD = """            curve_factor: value("AutoCurveSpeedFactor"
 CM_SETTINGS_READ_NEW = """            curve_factor: value("AutoCurveSpeedFactor")? * 0.01,
             language: language.into(),
             patch_can_atc_enable: read_patch_int(params, "PatchCanAtcEnable", 1) != 0,
-            patch_can_noo_fork_max_speed: f64::from(read_patch_int(params, "PatchCanNooForkMaxSpeed", 90).clamp(40, 120)),
+            patch_can_noo_fork_max_speed: f64::from(read_patch_int(params, "PatchCanNooForkMaxSpeed", 80).clamp(40, 120)),
             patch_can_noo_arm_dist: f64::from(read_patch_int(params, "PatchCanNooArmDist", 600).clamp(300, 1000)),
             patch_can_hw_exit_lc_dist: f64::from(read_patch_int(params, "PatchCanHwExitLcDist", 2000).clamp(500, 2000)),
         })"""
@@ -1756,6 +1775,7 @@ impl Default for TbtBlinker {
 
 BLINK_TBT_INPUT_NEW = """    pub front_clear: bool,
     pub front_clear_left: bool,
+    pub left_enabled: bool,
     pub distance_limit: f64,
 }
 
@@ -1973,6 +1993,17 @@ BLINK_TBT_UPDATE_NEW = """    fn request(&self) -> Request {
             self.reason = "route";
             return None;
         };
+        if side == super::Side::Left && !i.left_enabled {
+            if self.owned() {
+                return self.cancel("disabled");
+            }
+            self.phase = "idle";
+            self.side = None;
+            self.ready_since = None;
+            self.last_distance = None;
+            self.reason = "disabled";
+            return None;
+        }
         if !distance.is_finite() || distance <= 0. || distance > i.distance_limit {
             self.phase = "idle";
             self.side = None;
@@ -2227,9 +2258,14 @@ BLINK_SRC_FC_NEW = """                let mut leads: Vec<_> = r
                 if let Ok(l) = r.get_lead_right() {
                     leads.push(lead(l));
                 }
-                right_front_clear(errors, &leads)
+                crate::tbt::right_front_clear_with_gap(
+                    errors,
+                    &leads,
+                    f64::from(cs.get_v_ego()),
+                    side_gap_sec,
+                )
             });
-        let front_clear_left = tbt_enabled
+        let front_clear_left = (tbt_enabled || overtake_enabled)
             && self.front_radar
             && radar.is_some_and(|r| {
                 let errors = r.get_radar_errors().is_ok_and(|e| {
@@ -2254,13 +2290,19 @@ BLINK_SRC_FC_NEW = """                let mut leads: Vec<_> = r
                 if let Ok(l) = r.get_lead_left() {
                     leads.push(lead(l));
                 }
-                right_front_clear(errors, &leads)
+                crate::tbt::right_front_clear_with_gap(
+                    errors,
+                    &leads,
+                    f64::from(cs.get_v_ego()),
+                    side_gap_sec,
+                )
             });"""
 
 BLINK_SRC_TBT_IN_OLD = """            front_clear,
             distance_limit: f64::from(tbt_distance),"""
 BLINK_SRC_TBT_IN_NEW = """            front_clear,
             front_clear_left,
+            left_enabled: patch_setting_int(settings, "PatchCanLeftAtcAutoLc", 1) != 0,
             distance_limit: f64::from(tbt_distance),"""
 
 BLINK_SRC_DISP_OLD = """            tbt_enabled: tbt_enabled && auto_fresh,
@@ -2285,7 +2327,7 @@ BLINK_SRC_LANE_MATCH_NEW = """        let tbt_lane_request = hold
             .as_ref()
             .filter(|h| {
                 kick && voice_hold.is_none()
-                    && matches!(tbt_auto, Some(("lane", side)) if h.direction == side)
+                    && matches!(tbt_auto.or(overtake_auto), Some(("lane", side)) if h.direction == side)
                     && h.source == "lane"
             })
             .map(|h| h.id.clone());"""
@@ -2552,6 +2594,11 @@ MICI_HUD_KEY_NEW = """type OverlayKey = (
     bool,
     bool,
     bool,
+    bool,
+    i16,
+    i16,
+    i32,
+    i32,
     Option<openpilot_mapsd::noo::State>,
 );"""
 
@@ -2571,6 +2618,11 @@ MICI_HUD_KEY_VAL_NEW = """        let active_lane = messages::controls_state(&se
             self.top_icons,
             self.critical,
             active_lane,
+            self.clean_hud,
+            if self.clean_hud { self.left_lane_line } else { -1 },
+            if self.clean_hud { self.right_lane_line } else { -1 },
+            if self.clean_hud { self.speed.round() as i32 } else { -1 },
+            if self.clean_hud { self.curve_speed.round() as i32 } else { -1 },
             self.noo.state,
         );"""
 
@@ -2658,6 +2710,7 @@ BLINK_TBT_TEST_IN_OLD = """        busy: false,
 BLINK_TBT_TEST_IN_NEW = """        busy: false,
         front_clear: true,
         front_clear_left: true,
+        left_enabled: true,
         distance_limit: TBT_DISTANCE_MAX_M,
     })"""
 
@@ -2844,13 +2897,33 @@ MICI_HUD_IND_DRAW_OLD = """        self.overlay = overlay;
         self.animate(draw)?;"""
 MICI_HUD_IND_DRAW_NEW = """        self.overlay = overlay;
         result?;
+        let (ind_x, ind_y, ind_w, ind_sz) = if self.clean_hud {
+            let ui = self.context.ui.borrow();
+            let ind_right = f64::from(self.state.rect.x)
+                + f64::from(self.state.rect.width)
+                - if ui.slow.share_data { 204.0 } else { 126.0 };
+            if ui.slow.show_date_time == 1 {
+                let ix = f64::from(self.state.rect.x) + 202.0;
+                (ix, f64::from(self.state.rect.y) + 66.0, (ind_right - ix).max(144.0), 14.0)
+            } else {
+                let ix = f64::from(self.state.rect.x) + 96.0;
+                (ix, f64::from(self.state.rect.y) + 66.0, (ind_right - ix).max(168.0), 15.0)
+            }
+        } else {
+            (
+                f64::from(self.state.rect.x) + 96.0,
+                f64::from(self.state.rect.y) + 66.0,
+                254.0,
+                15.0,
+            )
+        };
         crate::indicator_display::draw(
             draw,
             (self.context.now_monotonic)(),
-            f64::from(self.state.rect.x) + 96.0,
-            f64::from(self.state.rect.y) + 66.0,
-            254.0,
-            15.0,
+            ind_x,
+            ind_y,
+            ind_w,
+            ind_sz,
         )?;
         self.animate(draw)?;"""
 
@@ -3085,6 +3158,43 @@ DH_MAJOR5_TEST_NEW = """        pulse.update(2, &state(2, false), 0.);
             "tbt_lane_input must never bypass turn_near into TurnRight"
         );
     }
+
+    #[test]
+    fn ioniq5n_v12_low_speed_manual_turn_latch_and_toggle() {
+        use crate::helper::DesireHelper;
+        use crate::types::{Config, Input, Maneuver};
+        let mut helper = DesireHelper::new(true, None);
+        let mut cfg = Config::default();
+        cfg.need_torque = 0;
+        cfg.low_speed_manual_turn = true;
+        let mut frame = Input {
+            lateral_active: true,
+            ..Input::default()
+        };
+        frame.car.v_ego = 18. / 3.6;
+        frame.car.drive = true;
+        frame.car.driving_gear = true;
+        frame.car.can_valid = true;
+        frame.car.right_blinker = true;
+        frame.car.steering_angle_deg = -65.0;
+        let line = |y: f64| vec![y; 33];
+        frame.model.lane_lines = [line(-5.25), line(-1.75), line(1.75), line(5.25)];
+        frame.model.lane_line_probs = [0.9; 4];
+        frame.model.road_edges = [line(-8.75), line(8.75)];
+        frame.model.orientation_rate_z = vec![0.; 33];
+        helper.update(&frame, || cfg.clone(), |_| None).expect("valid");
+        assert_eq!(helper.maneuver_type, Maneuver::Turn);
+        assert_eq!(helper.desire, 2, "must latch TurnRight below 30 kph at -65 deg");
+        // Next frame even if wheel unwinds slightly to -35 deg, session latch holds Turn
+        frame.car.steering_angle_deg = -35.0;
+        helper.update(&frame, || cfg.clone(), |_| None).expect("valid");
+        assert_eq!(helper.maneuver_type, Maneuver::Turn);
+        // Disable via toggle -> latch clears
+        cfg.low_speed_manual_turn = false;
+        helper.config = cfg.clone();
+        helper.update(&frame, || cfg.clone(), |_| None).expect("valid");
+        assert_eq!(helper.manual_turn_promo_dir, 0);
+    }
 }"""
 
 BLINK_MAJOR6_TEST_OLD = """    // Wide Korean road: inner=1.8, road_edge=8.0 (edge_gap=6.2 >= 3.2m) + dashed marking 10
@@ -3133,11 +3243,2009 @@ BLINK_SNAP_META_NEW = """        lane_change_available_left: meta.get_lane_chang
         lane_change_available_right: meta.get_lane_change_available_right(),
         lane_width_right: meta.get_lane_width_right().into(),"""
 
+# --- 17. openpilot/common/params_keys.h (all 21 personal settings) ---
+PARAMS_KEYS_OLD = '    {"VehicleNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},'
+PARAMS_KEYS_NEW = """    {"VehicleNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},
+    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanLeftAtcAutoLc", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanArterialForkAngle", {PERSISTENT, INT, "28"}},
+    {"PatchCanLowSpeedManualTurn", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanHighwayNooEnable", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanHwExitLcDist", {PERSISTENT, INT, "2000"}},
+    {"PatchCanRamp4dcEnable", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanNooForkMaxSpeed", {PERSISTENT, INT, "80"}},
+    {"PatchCanNooArmDist", {PERSISTENT, INT, "600"}},
+    {"PatchCanAutoOvertakeEnable", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanAutoOvertakeReturn", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanOvertakeMinSpeed", {PERSISTENT, INT, "70"}},
+    {"PatchCanOvertakeSpeedDiff", {PERSISTENT, INT, "15"}},
+    {"PatchCanOvertakeBlockDist", {PERSISTENT, INT, "2000"}},
+    {"PatchCanSideSafeGapSec", {PERSISTENT, INT, "9"}},
+    {"PatchCanNonHighwayCurve", {PERSISTENT, BOOL, "0"}},
+    {"PatchCanDistOffsetM", {PERSISTENT, INT, "0"}},
+    {"SteerRatioHighSpeedRate", {PERSISTENT, INT, "100"}},
+    {"PatchCanClusterDashedLine", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanClusterRadarObjects", {PERSISTENT, INT, "1"}},
+    {"PatchCanCleanMiciHud", {PERSISTENT, BOOL, "1"}},"""
+
+# --- 18. openpilot/selfdrive/carrot_settings.json (dedicated "패치(실험)" tab for ALL 21 personal controls) ---
+PATCH_MENU_CATEGORY = {
+    "id": "PATCH_EXP",
+    "ko": "패치(실험)",
+    "en": "Patch (Exp)",
+    "zh": "补丁(实验)",
+    "groups": [
+        {
+            "id": "PATCH_CAN_ATC",
+            "ko": "순정 CAN 보강",
+            "en": "Stock CAN Extension",
+            "zh": "原车CAN增强",
+            "groups": [
+                {
+                    "id": "PATCH_CAN_ATC_CORE",
+                    "ko": "좌측 자동 차선변경·국도 분기·저속 수동 턴",
+                    "en": "Left Auto-LC, Arterial Fork & Low-Speed Turn",
+                    "zh": "左侧自动变道、国道分流与低速手动转向",
+                    "params": [
+                        "PatchCanAtcEnable",
+                        "PatchCanLeftAtcAutoLc",
+                        "PatchCanArterialForkAngle",
+                        "PatchCanLowSpeedManualTurn",
+                    ],
+                }
+            ],
+        },
+        {
+            "id": "PATCH_CAN_NOO",
+            "ko": "고속도로 NOO·램프",
+            "en": "Highway NOO & Ramp",
+            "zh": "高速NOO与匝道",
+            "groups": [
+                {
+                    "id": "PATCH_CAN_NOO_CORE",
+                    "ko": "2km 조기 차로변경 및 0x4DC 램프 감속",
+                    "en": "2km Early Exit LC & 0x4DC Ramp Curve",
+                    "zh": "2km提前变道与0x4DC匝道弯道",
+                    "params": [
+                        "PatchCanHighwayNooEnable",
+                        "PatchCanHwExitLcDist",
+                        "PatchCanRamp4dcEnable",
+                        "PatchCanNooForkMaxSpeed",
+                        "PatchCanNooArmDist",
+                    ],
+                }
+            ],
+        },
+        {
+            "id": "PATCH_CAN_OVERTAKE",
+            "ko": "고속도로 자동 추월",
+            "en": "Highway Auto Overtake",
+            "zh": "高速安全自动超车",
+            "groups": [
+                {
+                    "id": "PATCH_CAN_OVERTAKE_CORE",
+                    "ko": "5중 안전게이트 자동 추월·2km 금지",
+                    "en": "5-Gate Safe Overtake & 2km Fork Veto",
+                    "zh": "5重安全门禁自动超车与2km禁超",
+                    "params": [
+                        "PatchCanAutoOvertakeEnable",
+                        "PatchCanAutoOvertakeReturn",
+                        "PatchCanOvertakeMinSpeed",
+                        "PatchCanOvertakeSpeedDiff",
+                        "PatchCanOvertakeBlockDist",
+                    ],
+                }
+            ],
+        },
+        {
+            "id": "PATCH_CAN_CURVE",
+            "ko": "커브·조향·화면 튜닝",
+            "en": "Curve, Steering & HUD Tuning",
+            "zh": "弯道、转向与屏显调校",
+            "groups": [
+                {
+                    "id": "PATCH_CAN_CURVE_CORE",
+                    "ko": "안전거리·고속 SR·클러스터 차선·콤마 화면 정돈",
+                    "en": "Safe Gap, High-Speed SR, Cluster & Clean HUD",
+                    "zh": "安全间距、高速SR、仪表车道线与屏显整理",
+                    "params": [
+                        "PatchCanSideSafeGapSec",
+                        "PatchCanNonHighwayCurve",
+                        "PatchCanDistOffsetM",
+                        "SteerRatioHighSpeedRate",
+                        "PatchCanClusterDashedLine",
+                        "PatchCanClusterRadarObjects",
+                        "PatchCanCleanMiciHud",
+                    ],
+                }
+            ],
+        },
+    ],
+}
+
+PATCH_SETTING_PARAMS = [
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanAtcEnable",
+        "title": "순정 CAN NOO·분기 보강 브리지",
+        "descr": "아이오닉 5 N 순정 CAN ADASIS v2(0x4BF/0x4B9/0x4DC) 기반 시내 좌·우회전, 고속도로 IC/JC 분기(2km 차선변경), 국도 완만 분기, 세그먼트 제한속도를 활성화합니다. 외부 내비 연결 시 외부 내비가 자동 우선합니다.",
+        "etitle": "Stock CAN NOO & Fork Extension",
+        "edescr": "Enables Ioniq 5 N pure-CAN ADASIS v2 city turns, highway IC/JC exits, arterial forks, and segment speed limit when external nav is idle.",
+        "ctitle": "原车CAN NOO与分流增强",
+        "cdescr": "启用Ioniq 5 N原车CAN市区转向、高速IC/JC分流、国道分流与路段限速。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle", "risk": "high",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanLeftAtcAutoLc",
+        "title": "좌회전·좌측 분기 자동 차선변경 및 깜박이",
+        "descr": "켜면 좌회전(xTurnInfo=1) 및 좌측 분기(xTurnInfo=3)에서도 우측과 동일한 5중 안전게이트(백색 점선 + 좌측 BSD + 좌후방 레이더 + 속도연동 좌전방 레이더 + 깜박이 예고) 통과 시 자동 차선변경을 수행합니다.",
+        "etitle": "Left Turn / Fork Auto Lane Change & Blinker",
+        "edescr": "Enables symmetric 5-layer safety-gated auto lane change and SPAS blinker for left turns and left forks.",
+        "ctitle": "左转/左侧分流自动变道与转向灯",
+        "cdescr": "开启后左转与左侧分流同样启用5重安全门禁自动变道与SPAS转向灯。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle", "risk": "high",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanArterialForkAngle",
+        "title": "국도·간선 분기 판정 최소 각도(28°)",
+        "descr": "국도·간선도로(LinkClass=5)에서 Y자 갈림길을 분기(fork left/right)로 인식할 최소 각도입니다.",
+        "etitle": "Arterial Fork Min Angle (deg)",
+        "edescr": "Minimum absolute angle on arterial roads (LinkClass=5) to trigger fork left/right.",
+        "ctitle": "国道分流判定最小角度(°)",
+        "cdescr": "国道/干线道路(LinkClass=5)判定Y型分流的最小角度。",
+        "min": 15, "max": 45, "default": 28, "unit": 1,
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanLowSpeedManualTurn",
+        "title": "저속 수동 깜박이 급회전 자동 승격 (<30km/h)",
+        "descr": "30km/h 미만 저속에서 운전자가 직접 깜박이를 켜고 핸들을 50° 이상 꺾으면 차선변경 대신 교차로 회전(turnLeft/turnRight)으로 세션 유지해 회전 중 풀림을 방지합니다.",
+        "etitle": "Low-Speed Manual Sharp Turn Latch (<30 km/h)",
+        "edescr": "Promotes driver-blinker turns below 30 km/h with >=50 deg steering angle to latched Turn desire so sharp manual turns hold smoothly.",
+        "ctitle": "低速手动打灯急转自动保持(<30km/h)",
+        "cdescr": "30km/h以下手动打转向灯且方向盘转角>=50°时保持转向意图，防止弯中回正。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanHighwayNooEnable",
+        "title": "고속도로 IC/JC 자동 분기 (NOO)",
+        "descr": "고속도로 본선(LinkClass=1) 주행 중 주경로가 JC/IC 램프(FOW=3,5,7)로 진입할 때만 분기(fork left/right)를 발동합니다. 직진 통과 IC는 자동 무시합니다.",
+        "etitle": "Highway IC/JC Auto Diverge (NOO)",
+        "edescr": "Triggers fork left/right only when the active main path transitions into a highway JC/IC ramp.",
+        "ctitle": "高速IC/JC自动分流(NOO)",
+        "cdescr": "仅在主路径进入高速IC/JC匝道时触发分流，自动忽略直行通过出口。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle", "risk": "high",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanHwExitLcDist",
+        "title": "고속도로 분기 자동 차로변경 시작거리(2000m)",
+        "descr": "고속도로 본선(LinkClass=1)에서 IC/JC 분기까지 이 거리 이내로 진입하면 진출 방향 차로로 미리 이동합니다. 감속은 선제 감속 거리 이내에서만 시작됩니다.",
+        "etitle": "Highway Early Exit Lane-Change Distance (m)",
+        "edescr": "Starts moving toward the exit lane on highways within this distance while keeping fork deceleration within arm distance.",
+        "ctitle": "高速分流提前变道距离(m)",
+        "cdescr": "距离高速分流出口此距离内提前向出口车道变道。",
+        "min": 500, "max": 2000, "default": 2000, "unit": 100, "display_unit": "distanceM",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanRamp4dcEnable",
+        "title": "아이오닉 5 N 전용 램프 곡률(0x4DC) 사용",
+        "descr": "아이오닉 5 N 전용 고속도로 램프 곡률(0x4DC, path_index=9)을 활성화하여 급커브 IC/JC 진입 시 선제 감속합니다.",
+        "etitle": "Ioniq 5 N Dedicated Ramp Curvature (0x4DC)",
+        "edescr": "Enables the Ioniq 5 N 0x4DC (path=9) highway ramp curvature parser for pre-emptive IC/JC slowdown.",
+        "ctitle": "启用Ioniq 5 N专用匝道曲率(0x4DC)",
+        "cdescr": "启用0x4DC(path=9)匝道曲率解析，实现高速急弯匝道提前减速。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanNooForkMaxSpeed",
+        "title": "고속도로 분기 진입 목표 상한속도(80km/h)",
+        "descr": "고속도로 IC/JC 분기 선제 감속 거리 이내 진입 시 ATC 목표속도에 적용하는 상한 속도입니다. HUD 제한속도는 변경하지 않습니다.",
+        "etitle": "Highway Fork Entry Max Speed (km/h)",
+        "edescr": "Upper ATC target speed cap within arm distance of a highway IC/JC fork without altering HUD speed limit.",
+        "ctitle": "高速分流目标上限速度(km/h)",
+        "cdescr": "高速IC/JC分流预备距离内的ATC目标速度上限，不修改HUD限速。",
+        "min": 40, "max": 100, "default": 80, "unit": 5, "display_unit": "speedKph",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanNooArmDist",
+        "title": "고속도로 램프 커브 선제 감속 거리(600m)",
+        "descr": "고속도로 IC/JC 분기 지점으로부터 이 거리 이내에 진입하면 0x4DC 램프 커브 감속 및 분기 상한속도를 준비(Arm)합니다.",
+        "etitle": "Highway Ramp Curve Arm Distance (m)",
+        "edescr": "Distance ahead of a highway exit where 0x4DC ramp curvature slowdown and fork cap are armed.",
+        "ctitle": "高速匝道弯道预备减速距离(m)",
+        "cdescr": "距离高速分流出口此距离内提前预备0x4DC匝道曲率减速。",
+        "min": 300, "max": 1000, "default": 600, "unit": 50, "display_unit": "distanceM",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanAutoOvertakeEnable",
+        "title": "고속도로 안전 자동 추월 (5중 게이트)",
+        "descr": "고속도로 본선(LinkClass=1)에서 앞차가 설정 속도보다 느릴 때 좌측 백색 점선 + 좌BSD + 좌후방 레이더 + 좌전방 속도비례 여유 + SPAS 좌측 깜박이 1.5초 예고를 모두 통과해야 안전 추월합니다. 분기 금지 거리 이내에서는 자동 차단됩니다.",
+        "etitle": "Highway Safe Auto Overtake (5-Gate)",
+        "edescr": "Automatically overtakes slow lead vehicles on highways after passing 5 safety gates and 1.5s SPAS pre-signal. Vetoed within fork block distance.",
+        "ctitle": "高速安全自动超车(5重门禁)",
+        "cdescr": "高速主线遇慢车时通过5重安全门禁并提前1.5秒开启左转向灯安全超车；分流前禁超距离内自动禁用。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle", "risk": "high",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanAutoOvertakeReturn",
+        "title": "추월 완료 후 우측 차로 안전 자동 복귀",
+        "descr": "자동 추월 완료 후 최소 6초 경과 뒤, 우측 백색 점선 + 우BSD + 우후방 + 우전방 속도비례 여유 + 우측 깜박이 1.5초 예고를 통과하면 원래 차로로 복귀합니다.",
+        "etitle": "Auto Return to Right Lane After Overtake",
+        "edescr": "Safely returns to the right lane after passing the overtaken vehicle once all right-side safety gates pass.",
+        "ctitle": "超车完成后安全自动回右道",
+        "cdescr": "完成超车并通过右侧全部安全检查后自动开启右转向灯返回原车道。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanOvertakeMinSpeed",
+        "title": "자동 추월 최소 주행 속도(70km/h)",
+        "descr": "현재 차량 속도가 이 값 이상일 때만 고속도로 자동 추월을 허용합니다.",
+        "etitle": "Auto Overtake Min Speed (km/h)",
+        "edescr": "Minimum ego speed required to allow highway auto overtake.",
+        "ctitle": "自动超车最低车速(km/h)",
+        "cdescr": "高于此车速才允许高速自动超车。",
+        "min": 60, "max": 110, "default": 70, "unit": 5, "display_unit": "speedKph",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanOvertakeSpeedDiff",
+        "title": "자동 추월 발동 앞차 속도차(15km/h)",
+        "descr": "크루즈 설정 속도 대비 앞차가 이 값 이상 느린 상태가 4초 이상 지속될 때만 자동 추월을 검토합니다.",
+        "etitle": "Auto Overtake Trigger Speed Delta (km/h)",
+        "edescr": "Minimum (vCruise - vLead) sustained for 4s before evaluating an overtake.",
+        "ctitle": "自动超车触发速度差(km/h)",
+        "cdescr": "前车低于巡航设定速度达到此差值并持续4秒以上才评估超车。",
+        "min": 10, "max": 30, "default": 15, "unit": 5, "display_unit": "speedKph",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanOvertakeBlockDist",
+        "title": "분기 전 자동 추월 금지 거리(2000m)",
+        "descr": "고속도로 IC/JC 분기 또는 회전까지 남은 거리가 이 값 이하이면 자동 추월을 즉시 금지하고 진출 차로 이동을 우선합니다.",
+        "etitle": "Auto Overtake Veto Distance Before Fork (m)",
+        "edescr": "Hard-blocks automatic overtake whenever an upcoming highway fork/turn is within this distance.",
+        "ctitle": "分流前自动超车禁用距离(m)",
+        "cdescr": "距离高速分流/转向小于此距离时强制禁止自动超车。",
+        "min": 500, "max": 2500, "default": 2000, "unit": 100, "display_unit": "distanceM",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanSideSafeGapSec",
+        "title": "자동 차선변경 측전방 안전 시간간격(0.9s)",
+        "descr": "ATC/NOO/자동추월 차선변경 시 옆 차로 전방 차량과 확보해야 하는 최소 안전거리 계수(x0.1초, 최소 12m)입니다. 기본 9(0.9초) 기준 60km/h에서 15m, 100km/h에서 25m 미만 차량이 있으면 차단합니다.",
+        "etitle": "Auto Lane-Change Side Front Gap (x0.1s)",
+        "edescr": "Speed-scaled side front clearance (x0.1s, min 12m) required before any automatic lane change.",
+        "ctitle": "自动变道侧前方安全时距(x0.1s)",
+        "cdescr": "自动变道前侧前方车辆所需的最小安全时距系数（x0.1秒，最低12m）。",
+        "min": 5, "max": 15, "default": 9, "unit": 1,
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanNonHighwayCurve",
+        "title": "국도·간선도로(LC5) 순정 커브 감속 허용",
+        "descr": "기본 OFF(0)는 고속도로·IC(LinkClass 1,2)에서만 순정 커브 감속을 작동합니다. 켜면(1) 국도·간선(LinkClass=5)의 55km/h 이하 급커브에서만 제한적으로 동작합니다.",
+        "etitle": "Allow Stock Curve Control on Arterial Sharp Curves (LC5)",
+        "edescr": "Default OFF matches highway/IC only; when enabled, limits LinkClass=5 curves to <=55 km/h to avoid arterial phantom braking.",
+        "ctitle": "允许国道急弯(LC5<=55km/h)原车减速",
+        "cdescr": "默认关闭(仅高速/匝道)；开启后仅对国道55km/h以下急弯生效。",
+        "min": 0, "max": 1, "default": 0, "unit": 1, "control": "toggle",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanDistOffsetM",
+        "title": "순정 CAN 회전 지점 거리 보정(0m)",
+        "descr": "2km 전방에서 수신된 0x4BF 오프셋의 적분 오차를 미세 보정합니다. 양수(+)면 더 일찍, 음수(-)면 더 늦게 감속·회전을 시작합니다.",
+        "etitle": "Stock CAN Turn Distance Trim (m)",
+        "edescr": "Fine-tunes the 0x4BF turn distance countdown. Positive triggers earlier; negative triggers closer.",
+        "ctitle": "原车CAN转向距离微调(m)",
+        "cdescr": "微调0x4BF转向剩余距离。正值提前触发，负值延后触发。",
+        "min": -30, "max": 30, "default": 0, "unit": 5, "display_unit": "distanceM",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "SteerRatioHighSpeedRate",
+        "title": "고속 SR 배율(100%)",
+        "descr": "40km/h 이상부터 150km/h까지 선형적으로 SteerRatio 배율을 적용합니다. (100: 변화 없음, 예: 108 → 100km/h 약 1.04배, 150km/h 1.08배로 고속 직진 안정화)",
+        "etitle": "High-Speed SR Ratio (100%)",
+        "edescr": "Linearly applies SR multiplier from 40 km/h to 150 km/h (100: no change, >100 calms high-speed steering).",
+        "ctitle": "高速 SR 倍率(100%)",
+        "cdescr": "从40km/h到150km/h线性应用SR倍率（100: 无变化，>100提升高速直行稳定性）。",
+        "min": 50, "max": 150, "default": 100, "unit": 1, "display_unit": "percent",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanClusterDashedLine",
+        "title": "클러스터·HUD 차선 종류(점선·실선) 구분 표시",
+        "descr": "아이오닉 5 N 순정 클러스터 및 HUD(CcncClusterDisplay=1)에 초록·백색 점선(10/8), 백색 실선(2), 황색선·후측방 경고 주황 실선(4)을 구분해 표시합니다.",
+        "etitle": "Cluster & HUD Lane-Line Type Display",
+        "edescr": "Shows green/white dashed (10/8), white solid (2), and yellow/BSD orange (4) lanes on Ioniq 5 N ccNC cluster & HUD.",
+        "ctitle": "仪表与HUD车道线虚实区分显示",
+        "cdescr": "在Ioniq 5 N原车仪表与HUD区分显示虚线(8/10)、白实线(2)与黄线/盲区橙线(4)。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanClusterRadarObjects",
+        "title": "클러스터·HUD 레이더 주변차량 보강",
+        "descr": "순정 클러스터·HUD(CCNC_0x162)의 빈 좌/우전방(LF/RF) 슬롯을 오픈파일럿 레이더로 보강합니다. 0: OFF(순정 그대로), 1: Auto(빈 슬롯 보강·권장), 2: ON(항상 안전 레이더 보강, 테스트 차량 미사용).",
+        "etitle": "Cluster & HUD Radar Surround Objects",
+        "edescr": "Enriches CCNC_0x162 empty LF/RF slots with openpilot radar side leads (0: OFF, 1: Auto safe fill, 2: ON safe fill).",
+        "ctitle": "仪表与HUD雷达周边车辆补强",
+        "cdescr": "用openpilot雷达侧向目标补强CCNC_0x162空槽位（0: OFF，1: Auto，2: ON安全补强）。",
+        "min": 0, "max": 2, "default": 1, "unit": 1, "control": "select",
+        "options": {
+            "ko": ["OFF (순정 백업)", "Auto (빈 슬롯 레이더 보강)", "ON (안전 레이더 보강)"],
+            "en": ["OFF (Stock backup)", "Auto (Radar fallback)", "ON (Safe radar fill)"],
+            "zh": ["OFF (原车备份)", "Auto (空槽雷达补强)", "ON (安全雷达补强)"],
+        },
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanCleanMiciHud",
+        "title": "콤마 4 화면 물결 무늬 제거 및 숫자·차선 정돈",
+        "descr": "콤마 4(mici) 주행 화면 하단 물결 무늬 배경(speed_bg)을 제거하고 주행/설정속도·커브/타깃·기어·간격·레인모드·L/R 차선 종류 배지를 겹침 없이 깔끔하게 정렬합니다.",
+        "etitle": "Clean Comma 4 HUD & Lane-Type Badge",
+        "edescr": "Removes the wavy speed_bg overlay on Comma 4, aligns speed/target pills without overlap, and adds a compact L/R lane-type pill.",
+        "ctitle": "清理Comma 4波浪背景并对齐数字与车道标",
+        "cdescr": "移除Comma 4底部波浪底图，梳理车速与限速标签排版，并显示左右车道线类型标。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+    },
+]
+
+# --- 19. card: PatchCanClusterDashedLine & PatchCanClusterRadarObjects ---
+CARD_HUD_DASHED_OLD = """            non_dbc_car: super::ccnc_display::non_dbc_car(candidate),"""
+CARD_HUD_DASHED_NEW = """            non_dbc_car: super::ccnc_display::non_dbc_car(candidate)
+                && state
+                    .settings
+                    .get("PatchCanClusterDashedLine")
+                    .ok()
+                    .flatten()
+                    .is_none_or(|b| b.as_slice() != b"0"),"""
+
+CARD_FD_RADAR_OLD = """            c.front_radar_side = u8::try_from(
+                super::parameters::setting_int(&state.settings, "CcncFrontRadarSide")?.clamp(0, 2),
+            )
+            .map_err(|_| Error::Numeric)?;"""
+CARD_FD_RADAR_NEW = """            let stock_side =
+                super::parameters::setting_int(&state.settings, "CcncFrontRadarSide")?.clamp(0, 2);
+            let patch_radar = state
+                .settings
+                .get("PatchCanClusterRadarObjects")
+                .ok()
+                .flatten()
+                .and_then(|b| std::str::from_utf8(&b).ok().and_then(|s| s.trim().parse::<i32>().ok()))
+                .unwrap_or(1);
+            // [IONIQ5N_RUST] Safety: never promote PatchCanClusterRadarObjects to mode 2 (fixed TEST_CARS).
+            let eff_side = if stock_side > 0 {
+                stock_side
+            } else if patch_radar > 0 {
+                1
+            } else {
+                0
+            };
+            c.front_radar_side = u8::try_from(eff_side).map_err(|_| Error::Numeric)?;"""
+
+# --- 20. blink: speed-scaled side gap + 5-gate Highway AutoOvertakeBlinker ---
+BLINK_TBT_GAP_OLD = """        if distance < FRONT_GAP_MIN_M || distance + relative * FRONT_PREDICT_SEC < FRONT_GAP_MIN_M {
+            return false;
+        }
+    }
+    true
+}"""
+BLINK_TBT_GAP_NEW = """        if distance < FRONT_GAP_MIN_M || distance + relative * FRONT_PREDICT_SEC < FRONT_GAP_MIN_M {
+            return false;
+        }
+    }
+    true
+}
+
+/// [IONIQ5N_RUST] Speed-scaled side front clearance: min max(12 m, v_ego * gap_sec) + 3 s predicted gap.
+pub fn right_front_clear_with_gap(errors: bool, leads: &[Lead], v_ego: f64, gap_sec: f64) -> bool {
+    if errors {
+        return false;
+    }
+    let min_gap = if v_ego.is_finite() && v_ego > 0. {
+        12.0_f64.max(v_ego * gap_sec.clamp(0.5, 1.5))
+    } else {
+        12.0
+    };
+    for lead in leads.iter().filter(|l| l.status) {
+        let distance = lead.d_rel;
+        if !distance.is_finite() {
+            return false;
+        }
+        if distance < 0. {
+            continue;
+        }
+        let Some(relative) = lead.v_rel.filter(|v| v.is_finite()) else {
+            return false;
+        };
+        if distance < min_gap || distance + relative * FRONT_PREDICT_SEC < min_gap {
+            return false;
+        }
+    }
+    true
+}
+
+/// [IONIQ5N_RUST] 5-Gate Highway Safe Auto-Overtake with hard fork/turn veto and optional right-lane return.
+#[derive(Clone, Copy, Debug)]
+pub struct OvertakeConfig {
+    pub enabled: bool,
+    pub allow_return: bool,
+    pub min_speed_ms: f64,
+    pub speed_diff_ms: f64,
+    pub block_dist_m: f64,
+}
+
+impl Default for OvertakeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            allow_return: true,
+            min_speed_ms: 70.0 / 3.6,
+            speed_diff_ms: 15.0 / 3.6,
+            block_dist_m: 2000.0,
+        }
+    }
+}
+
+pub struct OvertakeInput<'a> {
+    pub now: f64,
+    pub cfg: OvertakeConfig,
+    pub valid: bool,
+    pub highway_mainline: bool,
+    pub car: &'a Car,
+    pub tbt: TbtCar,
+    pub model: Option<(&'a Model, &'a Meta)>,
+    pub nav: Option<&'a Nav>,
+    pub manual: bool,
+    pub busy: bool,
+    pub front_clear_left: bool,
+    pub front_clear_right: bool,
+    pub v_cruise_ms: f64,
+    pub lead_center: Option<(f64, f64)>,
+    pub lead_left_v: Option<f64>,
+    pub curve_speed_kph: f64,
+}
+
+#[derive(Debug)]
+pub struct AutoOvertakeBlinker {
+    pub phase: &'static str,
+    pub side: Option<super::Side>,
+    slow_since: Option<f64>,
+    ready_since: Option<f64>,
+    started: f64,
+    passed_at: Option<f64>,
+    cooldown_until: f64,
+    last_time: Option<f64>,
+}
+
+impl Default for AutoOvertakeBlinker {
+    fn default() -> Self {
+        Self {
+            phase: "idle",
+            side: None,
+            slow_since: None,
+            ready_since: None,
+            started: 0.0,
+            passed_at: None,
+            cooldown_until: 0.0,
+            last_time: None,
+        }
+    }
+}
+
+impl AutoOvertakeBlinker {
+    const SLOW_LEAD_HOLD_SEC: f64 = 4.0;
+    const CONFIRM_SEC: f64 = 1.5;
+    const RETURN_WAIT_SEC: f64 = 6.0;
+    const RETURN_TIMEOUT_SEC: f64 = 35.0;
+    const COOLDOWN_SEC: f64 = 10.0;
+
+    fn owned(&self) -> bool {
+        matches!(self.phase, "waiting" | "changing" | "finishing")
+    }
+
+    fn reset(&mut self, cooldown_until: f64) {
+        self.phase = "idle";
+        self.side = None;
+        self.slow_since = None;
+        self.ready_since = None;
+        self.passed_at = None;
+        self.cooldown_until = self.cooldown_until.max(cooldown_until);
+    }
+
+    fn side_ready(
+        side: super::Side,
+        car: &Car,
+        tbt: TbtCar,
+        model: &Model,
+        meta: &Meta,
+        front_clear: bool,
+    ) -> bool {
+        let (rear_blocked, lc_avail, lane_width, cross_prob, lane_line) = match side {
+            super::Side::Left => (
+                tbt.left_rear_blocked || tbt.left_blindspot,
+                meta.lane_change_available_left,
+                meta.lane_width_left,
+                model.lane_line_probs[1],
+                car.left_lane_line,
+            ),
+            super::Side::Right => (
+                tbt.right_rear_blocked || tbt.right_blindspot,
+                meta.lane_change_available_right,
+                meta.lane_width_right,
+                model.lane_line_probs[2],
+                car.right_lane_line,
+            ),
+        };
+        car.drive
+            && car.can_valid
+            && !car.trailer_connected
+            && !car.steering_pressed
+            && !car.steer_fault_temporary
+            && !car.steer_fault_permanent
+            && tbt.rear_inputs_available
+            && !rear_blocked
+            && front_clear
+            && lc_avail
+            && (2.5..5.0).contains(&lane_width)
+            && cross_prob > 0.5
+            && lane_line >= 10
+            && matches!(lane_line % 10, 0 | 5)
+            && lane_line / 10 != 2
+            && model.desire_state[1] + model.desire_state[2] <= 0.1
+    }
+
+    pub fn update(&mut self, i: OvertakeInput<'_>) -> Request {
+        let gap = self
+            .last_time
+            .is_some_and(|t| !(0. ..=0.35).contains(&(i.now - t)));
+        self.last_time = Some(i.now);
+        if !i.cfg.enabled || !i.valid || gap || !i.highway_mainline {
+            self.reset(0.0);
+            return None;
+        }
+        let Some((model, meta)) = i.model else {
+            self.reset(0.0);
+            return None;
+        };
+        // Hard fork / turn VETO within block_dist_m (default 2,000 m)
+        let fork_veto = i.nav.is_some_and(|n| {
+            matches!(n.turn_info, 1..=4)
+                && n.distance.is_finite()
+                && n.distance > 0.0
+                && n.distance <= i.cfg.block_dist_m
+        });
+        if fork_veto || matches!(meta.desire, "turnLeft" | "turnRight") {
+            self.reset(i.now + 3.0);
+            return None;
+        }
+        let car = i.car;
+        if i.manual || car.steering_pressed || (i.busy && self.owned()) {
+            self.reset(i.now + Self::COOLDOWN_SEC);
+            return None;
+        }
+        let (state, direction) = (meta.lane_change_state, meta.lane_change_direction);
+        let active = matches!(state, "laneChangeStarting" | "laneChangeFinishing");
+        if self.owned() {
+            let side = self.side.unwrap_or(super::Side::Left);
+            let front_clear = if side == super::Side::Left {
+                i.front_clear_left
+            } else {
+                i.front_clear_right
+            };
+            if i.now - self.started > MANEUVER_TIMEOUT_SEC
+                || (active && direction != side.name())
+            {
+                self.reset(i.now + Self::COOLDOWN_SEC);
+                return None;
+            }
+            if active {
+                self.phase = if state == "laneChangeFinishing" {
+                    "finishing"
+                } else {
+                    "changing"
+                };
+            } else if self.phase == "finishing" {
+                self.ready_since = None;
+                self.slow_since = None;
+                if side == super::Side::Left && i.cfg.allow_return {
+                    self.phase = "return_wait";
+                    self.side = None;
+                    self.passed_at = Some(i.now);
+                } else {
+                    self.reset(i.now + Self::COOLDOWN_SEC);
+                }
+                return None;
+            } else if self.phase == "changing"
+                || i.now - self.started >= START_TIMEOUT_SEC
+                || !Self::side_ready(side, car, i.tbt, model, meta, front_clear)
+            {
+                self.reset(i.now + Self::COOLDOWN_SEC);
+                return None;
+            }
+            return Some(("lane", side));
+        }
+
+        if i.busy
+            || state != "off"
+            || car.left_blinker
+            || car.right_blinker
+            || meta.isolation_mask != 0
+            || !car.v_ego.is_finite()
+            || car.v_ego < i.cfg.min_speed_ms
+        {
+            self.ready_since = None;
+            if self.phase != "return_wait" {
+                self.slow_since = None;
+            }
+            return None;
+        }
+        let sharp_curve = i.curve_speed_kph.is_finite()
+            && i.curve_speed_kph > 0.0
+            && i.curve_speed_kph < 250.0
+            && i.curve_speed_kph < car.v_ego * 3.6 + 15.0;
+        if sharp_curve {
+            self.ready_since = None;
+            return None;
+        }
+
+        if self.phase == "return_wait" {
+            let passed = self.passed_at.unwrap_or(i.now);
+            if !i.cfg.allow_return || i.now - passed > Self::RETURN_TIMEOUT_SEC {
+                self.reset(i.now + Self::COOLDOWN_SEC);
+                return None;
+            }
+            if i.now - passed < Self::RETURN_WAIT_SEC
+                || !Self::side_ready(super::Side::Right, car, i.tbt, model, meta, i.front_clear_right)
+            {
+                self.ready_since = None;
+                return None;
+            }
+            let since = *self.ready_since.get_or_insert(i.now);
+            if i.now - since < Self::CONFIRM_SEC {
+                return None;
+            }
+            self.phase = "waiting";
+            self.side = Some(super::Side::Right);
+            self.started = i.now;
+            self.ready_since = None;
+            return Some(("lane", super::Side::Right));
+        }
+
+        if i.now < self.cooldown_until {
+            return None;
+        }
+        let Some((d_rel, v_lead)) = i.lead_center else {
+            self.slow_since = None;
+            self.ready_since = None;
+            return None;
+        };
+        let slow_lead = d_rel.is_finite()
+            && v_lead.is_finite()
+            && i.v_cruise_ms.is_finite()
+            && d_rel > 0.0
+            && d_rel <= 90.0
+            && i.v_cruise_ms >= i.cfg.min_speed_ms
+            && i.v_cruise_ms - v_lead >= i.cfg.speed_diff_ms;
+        if !slow_lead {
+            self.slow_since = None;
+            self.ready_since = None;
+            return None;
+        }
+        let slow_t0 = *self.slow_since.get_or_insert(i.now);
+        if i.now - slow_t0 < Self::SLOW_LEAD_HOLD_SEC {
+            return None;
+        }
+        let left_faster = i
+            .lead_left_v
+            .filter(|v| v.is_finite())
+            .is_none_or(|lv| lv >= v_lead + 10.0 / 3.6);
+        if !left_faster
+            || !Self::side_ready(super::Side::Left, car, i.tbt, model, meta, i.front_clear_left)
+        {
+            self.ready_since = None;
+            return None;
+        }
+        let since = *self.ready_since.get_or_insert(i.now);
+        if i.now - since < Self::CONFIRM_SEC {
+            return None;
+        }
+        self.phase = "waiting";
+        self.side = Some(super::Side::Left);
+        self.started = i.now;
+        self.ready_since = None;
+        Some(("lane", super::Side::Left))
+    }
+}"""
+
+BLINK_SRC_IMP_OLD = """    tbt::{right_front_clear, Nav, TbtBlinker, TbtInput},"""
+BLINK_SRC_IMP_NEW = """    tbt::{Nav, TbtBlinker, TbtInput},"""
+
+BLINK_SRC_STRUCT_OLD = """    tbt: TbtBlinker,"""
+BLINK_SRC_STRUCT_NEW = """    tbt: TbtBlinker,
+    overtake: crate::tbt::AutoOvertakeBlinker,"""
+
+BLINK_SRC_NEW_OLD = """            tbt: TbtBlinker::default(),"""
+BLINK_SRC_NEW_NEW = """            tbt: TbtBlinker::default(),
+            overtake: crate::tbt::AutoOvertakeBlinker::default(),"""
+
+BLINK_SRC_FC_GATE_OLD = """        let front_clear = tbt_enabled
+            && self.front_radar"""
+BLINK_SRC_FC_GATE_NEW = """        let patch_setting_int = |s: &Params, key: &str, default: i32| -> i32 {
+            s.get(key)
+                .ok()
+                .flatten()
+                .and_then(|b| std::str::from_utf8(&b).ok()?.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .map_or(default, |v| v.round() as i32)
+        };
+        let side_gap_sec =
+            f64::from(patch_setting_int(settings, "PatchCanSideSafeGapSec", 9).clamp(5, 15)) * 0.1;
+        let overtake_enabled = !spas
+            && mode == 2
+            && patch_setting_int(settings, "PatchCanAutoOvertakeEnable", 1) != 0;
+        let front_clear = (tbt_enabled || overtake_enabled)
+            && self.front_radar"""
+
+BLINK_SRC_OVERTAKE_OLD = """        let model_fresh = model_topic.is_some();"""
+BLINK_SRC_OVERTAKE_NEW = """        let lead_center = radar.and_then(|r| {
+            let l = r.get_lead_one().ok()?;
+            l.get_status()
+                .then(|| (f64::from(l.get_d_rel()), f64::from(l.get_v_lead())))
+        });
+        let lead_left_v = radar.and_then(|r| {
+            let l = r.get_lead_left().ok()?;
+            l.get_status().then(|| f64::from(l.get_v_lead()))
+        });
+        let v_cruise_kph = f64::from(cs.get_v_cruise_cluster());
+        let v_cruise_ms = if v_cruise_kph > 0.0 && v_cruise_kph < 250.0 {
+            v_cruise_kph / 3.6
+        } else {
+            0.0
+        };
+        let overtake_cfg = crate::tbt::OvertakeConfig {
+            enabled: overtake_enabled,
+            allow_return: patch_setting_int(settings, "PatchCanAutoOvertakeReturn", 1) != 0,
+            min_speed_ms: f64::from(
+                patch_setting_int(settings, "PatchCanOvertakeMinSpeed", 70).clamp(60, 110),
+            ) / 3.6,
+            speed_diff_ms: f64::from(
+                patch_setting_int(settings, "PatchCanOvertakeSpeedDiff", 15).clamp(10, 30),
+            ) / 3.6,
+            block_dist_m: f64::from(
+                patch_setting_int(settings, "PatchCanOvertakeBlockDist", 2000).clamp(500, 2500),
+            ),
+        };
+        let overtake_auto = self.overtake.update(crate::tbt::OvertakeInput {
+            now,
+            cfg: overtake_cfg,
+            valid: auto_valid
+                && lat_active
+                && crate::setting_int(settings, "LaneChangeNeedTorque") == 0,
+            highway_mainline: link_class == 1 || (link_class == 0 && highway),
+            car: &car,
+            tbt: tbt_car,
+            model: snapshot
+                .as_ref()
+                .filter(|_| auto_fresh)
+                .map(|(m, meta)| (m, meta)),
+            nav: nav.as_ref().filter(|_| auto_fresh),
+            manual: !commands.is_empty() || peer_override,
+            busy: auto.is_some()
+                || tbt_auto.is_some()
+                || (self.policy.hold.is_some()
+                    && !matches!(self.overtake.phase, "waiting" | "changing" | "finishing")),
+            front_clear_left,
+            front_clear_right: front_clear,
+            v_cruise_ms,
+            lead_center,
+            lead_left_v,
+            curve_speed_kph: f64::from(cs.get_vehicle_navi_curve_target_speed()),
+        });
+        if auto.is_none() {
+            if let Some((kind, direction)) = overtake_auto {
+                auto = Some((kind.to_owned(), direction));
+            }
+        }
+        let model_fresh = model_topic.is_some();"""
+
+BLINK_V12_TESTS_OLD = """    meta.isolation_mask = 1; // left bit acked -> ready!
+    assert!(ls.ready(20.15, 20.0, Side::Left, Some(&meta), &mut |_| Ok(())));
+}"""
+BLINK_V12_TESTS_NEW = """    meta.isolation_mask = 1; // left bit acked -> ready!
+    assert!(ls.ready(20.15, 20.0, Side::Left, Some(&meta), &mut |_| Ok(())));
+}
+
+#[test]
+fn ioniq5n_v12_left_tbt_toggle_and_speed_scaled_gap_and_overtake() {
+    use crate::tbt::{
+        right_front_clear_with_gap, AutoOvertakeBlinker, OvertakeConfig, OvertakeInput,
+    };
+    // 1. PatchCanLeftAtcAutoLc=false disables left TBT while keeping right TBT active
+    let mut s = scene();
+    s.nav.turn_info = 1;
+    s.car.left_lane_line = 10;
+    s.meta.lane_change_available_left = true;
+    s.meta.lane_width_left = 3.5;
+    let mut b = TbtBlinker::default();
+    let res = b.update(TbtInput {
+        now: 10.0,
+        enabled: true,
+        valid: true,
+        car: &s.car,
+        tbt: s.tbt,
+        model: Some((&s.model, &s.meta)),
+        nav: Some(&s.nav),
+        manual: false,
+        busy: false,
+        front_clear: true,
+        front_clear_left: true,
+        left_enabled: false,
+        distance_limit: TBT_DISTANCE_MAX_M,
+    });
+    assert!(res.is_none());
+    assert_eq!(b.reason, "disabled");
+
+    // 2. Speed-scaled side gap: at 100 kph (27.78 m/s) with 0.9 s -> 25 m required
+    let lead_20m = openpilot_desire::types::Lead {
+        status: true,
+        d_rel: 20.0,
+        v_rel: Some(0.0),
+        v_lead: Some(27.78),
+        radar_track_id: 1,
+    };
+    assert!(!right_front_clear_with_gap(false, &[lead_20m.clone()], 100.0 / 3.6, 0.9));
+    assert!(right_front_clear_with_gap(false, &[lead_20m], 50.0 / 3.6, 0.9));
+
+    // 3. AutoOvertakeBlinker: 5-gate pass arms left overtake, 2 km fork vetoes it
+    let mut ov = AutoOvertakeBlinker::default();
+    let cfg = OvertakeConfig {
+        enabled: true,
+        allow_return: true,
+        min_speed_ms: 70.0 / 3.6,
+        speed_diff_ms: 15.0 / 3.6,
+        block_dist_m: 2000.0,
+    };
+    s.car.v_ego = 85.0 / 3.6;
+    s.nav.turn_info = 0;
+    s.nav.distance = 0.0;
+    let mut fired = None;
+    for step in 0..120 {
+        let now = 100.0 + f64::from(step) * 0.05;
+        fired = ov.update(OvertakeInput {
+            now,
+            cfg,
+            valid: true,
+            highway_mainline: true,
+            car: &s.car,
+            tbt: s.tbt,
+            model: Some((&s.model, &s.meta)),
+            nav: Some(&s.nav),
+            manual: false,
+            busy: false,
+            front_clear_left: true,
+            front_clear_right: true,
+            v_cruise_ms: 110.0 / 3.6,
+            lead_center: Some((45.0, 82.0 / 3.6)),
+            lead_left_v: None,
+            curve_speed_kph: 255.0,
+        });
+        if fired.is_some() {
+            break;
+        }
+    }
+    assert_eq!(fired, Some(("lane", Side::Left)));
+    // Fork within 1,800 m immediately vetoes overtake
+    s.nav.turn_info = 4;
+    s.nav.distance = 1800.0;
+    let vetoed = ov.update(OvertakeInput {
+        now: 106.05,
+        cfg,
+        valid: true,
+        highway_mainline: true,
+        car: &s.car,
+        tbt: s.tbt,
+        model: Some((&s.model, &s.meta)),
+        nav: Some(&s.nav),
+        manual: false,
+        busy: false,
+        front_clear_left: true,
+        front_clear_right: true,
+        v_cruise_ms: 110.0 / 3.6,
+        lead_center: Some((45.0, 82.0 / 3.6)),
+        lead_left_v: None,
+        curve_speed_kph: 255.0,
+    });
+    assert!(vetoed.is_none());
+}"""
+
+# --- 21. desire + drivingd: PatchCanLowSpeedManualTurn ([T4b]) ---
+DESIRE_CFG_OLD = """#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Config {
+    pub need_torque: i32,
+    pub bsd: i32,
+    /// AtcLaneChangeNoBsd: ATC changes into an existing lane by itself without having seen BSD work.
+    pub atc_without_bsd: bool,
+    pub line_check: i32,
+    pub delay_tenths: f64,
+    /// BlinkerLatchedTurn in m/s, 0 = off.
+    pub latched_turn: f64,
+    pub lever_wait: bool,
+    /// NooLaneLineGuard: 0 off, 1 automatic lane changes wait for a dashed line
+    /// on the NOO aux head's side, 2 the driver's too.
+    #[serde(default)]
+    pub noo_line_guard: i32,
+}"""
+DESIRE_CFG_NEW = """fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Config {
+    pub need_torque: i32,
+    pub bsd: i32,
+    /// AtcLaneChangeNoBsd: ATC changes into an existing lane by itself without having seen BSD work.
+    pub atc_without_bsd: bool,
+    pub line_check: i32,
+    pub delay_tenths: f64,
+    /// BlinkerLatchedTurn in m/s, 0 = off.
+    pub latched_turn: f64,
+    pub lever_wait: bool,
+    /// NooLaneLineGuard: 0 off, 1 automatic lane changes wait for a dashed line
+    /// on the NOO aux head's side, 2 the driver's too.
+    #[serde(default)]
+    pub noo_line_guard: i32,
+    /// [IONIQ5N_RUST] PatchCanLowSpeedManualTurn: promote <30 km/h >=50 deg manual blinker to latched Turn.
+    #[serde(default = "default_true")]
+    pub low_speed_manual_turn: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            need_torque: 0,
+            bsd: 0,
+            atc_without_bsd: false,
+            line_check: 0,
+            delay_tenths: 0.0,
+            latched_turn: 0.0,
+            lever_wait: false,
+            noo_line_guard: 0,
+            low_speed_manual_turn: true,
+        }
+    }
+}"""
+
+DRV_PARAM_CFG_OLD = """        lever_wait: params
+            .get("LaneChangeLeverWait")?
+            .is_some_and(|value| value == b"1"),
+    })"""
+DRV_PARAM_CFG_NEW = """        lever_wait: params
+            .get("LaneChangeLeverWait")?
+            .is_some_and(|value| value == b"1"),
+        low_speed_manual_turn: params
+            .get("PatchCanLowSpeedManualTurn")?
+            .is_none_or(|value| value != b"0"),
+    })"""
+
+DH_T4B_FIELD_OLD = """    tbt_lane_input: bool,"""
+DH_T4B_FIELD_NEW = """    tbt_lane_input: bool,
+    #[serde(skip)]
+    manual_turn_promo_dir: u8,"""
+
+DH_T4B_INIT_OLD = """            tbt_lane_input: false,"""
+DH_T4B_INIT_NEW = """            tbt_lane_input: false,
+            manual_turn_promo_dir: 0,"""
+
+DH_T4B_BLOCKED_OLD = """        if blocked {
+            self.lane_change_state = State::Off;
+            self.lane_change_direction = 0;
+            self.turn_direction = 0;
+            self.maneuver_type = Maneuver::None;
+        } else {"""
+DH_T4B_BLOCKED_NEW = """        if blocked {
+            self.lane_change_state = State::Off;
+            self.lane_change_direction = 0;
+            self.turn_direction = 0;
+            self.maneuver_type = Maneuver::None;
+            self.manual_turn_promo_dir = 0;
+        } else {"""
+
+DH_T4B_LOGIC_OLD = """            lever_decided_turn = lever_type == Some(LeverChoice::Turn);"""
+DH_T4B_LOGIC_NEW = """            lever_decided_turn = lever_type == Some(LeverChoice::Turn);
+            // [IONIQ5N_RUST] [T4b] PatchCanLowSpeedManualTurn: <30 km/h >=50 deg manual sharp-turn session latch.
+            let manual_driver_enabled = driver_enabled
+                && !self.tbt_lane_input
+                && self.bluetooth_lane_signal == 0
+                && self.tesla.app_direction == 0;
+            if !self.config.low_speed_manual_turn
+                || !manual_driver_enabled
+                || blinker != self.manual_turn_promo_dir
+                || car.v_ego * 3.6 >= 40.0
+                || self.turn_disable_count > 0
+            {
+                self.manual_turn_promo_dir = 0;
+            }
+            if self.config.low_speed_manual_turn
+                && manual_driver_enabled
+                && self.turn_disable_count == 0
+                && car.v_ego * 3.6 < 30.0
+                && ((blinker == 1 && car.steering_angle_deg >= 50.0)
+                    || (blinker == 2 && car.steering_angle_deg <= -50.0))
+            {
+                self.manual_turn_promo_dir = blinker;
+            }
+            if self.manual_turn_promo_dir != 0 && self.manual_turn_promo_dir == blinker {
+                new_type = Maneuver::Turn;
+                if matches!(
+                    self.lane_change_state,
+                    State::PreLaneChange | State::Starting
+                ) {
+                    self.maneuver_type = Maneuver::Turn;
+                    self.lane_change_state = State::Off;
+                }
+            }"""
+
+# --- 22. controlsd: SteerRatioHighSpeedRate (40..150 km/h linear SR multiplier) ---
+CTRLSD_HSSR_OLD = """        let ratio = drive::steer_ratio(
+            live.ratio,
+            params.float("SteerRatioRate")?,
+            params.float("CustomSR")?,
+        );"""
+CTRLSD_HSSR_NEW = """        let base_ratio = drive::steer_ratio(
+            live.ratio,
+            params.float("SteerRatioRate")?,
+            params.float("CustomSR")?,
+        );
+        // [IONIQ5N_RUST] SteerRatioHighSpeedRate: linear 40..150 km/h SR multiplier (100 = off).
+        let hs_rate = params.float("SteerRatioHighSpeedRate").unwrap_or(0.0);
+        let hs_rate = if (50.0..=150.0).contains(&hs_rate) {
+            hs_rate
+        } else {
+            100.0
+        };
+        let ratio = if (hs_rate - 100.0).abs() > 1e-6 && cs.speed.is_finite() {
+            let t = ((cs.speed * 3.6 - 40.0) / 110.0).clamp(0.0, 1.0);
+            (base_ratio * (1.0 + t * (hs_rate * 0.01 - 1.0))).max(0.1)
+        } else {
+            base_ratio
+        };"""
+
+# --- 23. ui-application: Blue bus lane (code>=30) + PatchCanCleanMiciHud ---
+MICI_MR_BUSLANE_OLD = """                let tint = if code >= 20 {
+                    color(218, 202, 37, 220)
+                } else {
+                    color(255, 255, 255, 220)
+                };"""
+MICI_MR_BUSLANE_NEW = """                let tint = if code >= 30 {
+                    color(70, 180, 255, 230)
+                } else if code >= 20 {
+                    color(218, 202, 37, 220)
+                } else {
+                    color(255, 255, 255, 220)
+                };"""
+
+MICI_HUD_FIELDS_OLD = """    animation_time: f64,
+    animation_started: f64,
+}"""
+MICI_HUD_FIELDS_NEW = """    animation_time: f64,
+    animation_started: f64,
+    clean_hud: bool,
+    clean_hud_next: f64,
+    left_lane_line: i16,
+    right_lane_line: i16,
+    curve_speed: f64,
+    curve_is_ramp: bool,
+    junction_type: u8,
+    junction_side: u8,
+    junction_distance: f64,
+}"""
+
+MICI_HUD_INIT_OLD = """            animation_time: -1.,
+            animation_started: 0.,
+        })"""
+MICI_HUD_INIT_NEW = """            animation_time: -1.,
+            animation_started: 0.,
+            clean_hud: true,
+            clean_hud_next: 0.0,
+            left_lane_line: -1,
+            right_lane_line: -1,
+            curve_speed: 0.0,
+            curve_is_ramp: false,
+            junction_type: 0,
+            junction_side: 0,
+            junction_distance: 0.0,
+        })"""
+
+MICI_HUD_ANIM_OLD = """        let target = [
+            x + 10.0 + f64::from(self.speed_bg.width) * 0.76,
+            panel_y + f64::from(self.speed_bg.height) * 0.33,
+        ];"""
+MICI_HUD_ANIM_NEW = """        let target = if self.clean_hud {
+            [x + 158.0, y + f64::from(rect.height) - 82.0]
+        } else {
+            [
+                x + 10.0 + f64::from(self.speed_bg.width) * 0.76,
+                panel_y + f64::from(self.speed_bg.height) * 0.33,
+            ]
+        };"""
+
+MICI_HUD_UPD_RESET_OLD = """    fn update(&mut self, frame: &Frame<'_>, _: &mut dyn Draw) -> Result<(), Error> {
+        self.traffic = self.traffic_info()?;"""
+MICI_HUD_UPD_RESET_NEW = """    fn update(&mut self, frame: &Frame<'_>, _: &mut dyn Draw) -> Result<(), Error> {
+        use crate::params::Read;
+        let now_mono = (self.context.now_monotonic)();
+        if now_mono >= self.clean_hud_next {
+            self.clean_hud_next = now_mono + 1.0;
+            self.clean_hud = self
+                .context
+                .params
+                .bytes("PatchCanCleanMiciHud")
+                .ok()
+                .flatten()
+                .is_none_or(|b| b.as_slice() != b"0");
+        }
+        self.traffic = self.traffic_info()?;"""
+
+MICI_HUD_UPD_SET_OLD = """        self.speed = (speed * if metric { 3.6 } else { 3.6 * (1.0 / 1.609344) }).max(0.0);
+        drop(messages);"""
+MICI_HUD_UPD_SET_NEW = """        self.speed = (speed * if metric { 3.6 } else { 3.6 * (1.0 / 1.609344) }).max(0.0);
+        self.left_lane_line = car.get_left_lane_line();
+        self.right_lane_line = car.get_right_lane_line();
+        self.curve_speed = f64::from(car.get_vehicle_navi_curve_target_speed());
+        self.curve_is_ramp = car.get_vehicle_navi_curve_is_ramp();
+        self.junction_type = car.get_vehicle_navi_junction_type();
+        self.junction_side = car.get_vehicle_navi_junction_side();
+        self.junction_distance = f64::from(car.get_vehicle_navi_junction_distance());
+        drop(messages);"""
+
+MICI_PANEL_CLEAN_OLD = """impl Hud {
+    pub(super) fn panel(&self, draw: &mut dyn Draw) -> Result<(), Error> {"""
+MICI_PANEL_CLEAN_NEW = """fn lane_visual_style(code: i16, avail: bool) -> (u32, bool, bool, &'static str) {
+    if code < 10 {
+        return (color(150, 158, 168, 210), false, false, "-");
+    }
+    let col_k = code / 10;
+    let typ_k = code % 10;
+    let is_dashed = matches!(typ_k, 0 | 5);
+    let is_double = matches!(typ_k, 4 | 5);
+    let tint = if col_k == 2 {
+        color(255, 205, 45, 245)
+    } else if col_k == 3 {
+        color(70, 180, 255, 245)
+    } else if is_dashed && avail {
+        color(0, 255, 95, 245)
+    } else {
+        color(245, 248, 252, 245)
+    };
+    let tag = if is_dashed {
+        "점"
+    } else if is_double {
+        "이"
+    } else {
+        "실"
+    };
+    (tint, is_dashed, is_double, tag)
+}
+
+fn format_junction_badge(jtype: u8, side: u8, dist: f64) -> String {
+    let kind = match jtype {
+        1 => "분기",
+        2 => "합류",
+        _ => return String::new(),
+    };
+    let dir = match side {
+        1 => "좌",
+        2 => "우",
+        _ => "",
+    };
+    if dist.is_finite() && dist > 1.0 {
+        format!("{dir}{kind} {:.0}m", dist)
+    } else {
+        format!("{dir}{kind}")
+    }
+}
+
+fn ko_override_label(label: &str) -> String {
+    match label.to_ascii_lowercase().as_str() {
+        "section" => "구간".into(),
+        "cam" => "단속".into(),
+        "bump" => "방지턱".into(),
+        "curve" => "커브".into(),
+        "ramp" => "램프".into(),
+        "school" => "스쿨".into(),
+        "turn" | "vturn" => "회전".into(),
+        "eco" => "ECO".into(),
+        "gas" => "가속".into(),
+        "model" => "모델".into(),
+        "apply" => "목표".into(),
+        _ => label.chars().take(4).collect(),
+    }
+}
+
+impl Hud {
+    fn egpu_badge_visible(&self) -> bool {
+        let ui = self.context.ui.borrow();
+        ui.slow.jetlink_badge.is_some()
+            || ui.slow.delivery_badge.is_some()
+            || ui.slow.recovery_badge.is_some()
+            || ui.slow.usbgpu_present
+            || ui.slow.usbgpu_active
+            || ui.slow.usbgpu_loading
+            || ui.slow.usbgpu_startup_failed
+    }
+
+    fn draw_mini_lane_type_badge(&self, draw: &mut dyn Draw, rect: Rect) -> Result<(), Error> {
+        let bw = 104.0;
+        let bh = 30.0;
+        let bx = (f64::from(rect.x) + f64::from(rect.width) - bw - 18.0).trunc();
+        let by = (f64::from(rect.y) + 10.0).trunc();
+        let badge = Rect {
+            x: math::float(bx),
+            y: math::float(by),
+            width: math::float(bw),
+            height: math::float(bh),
+        };
+        draw.rounded_segments(badge, 0.35, 8, color(8, 12, 18, 170), false)?;
+        draw.rounded_outline(
+            badge,
+            RoundedOutline {
+                roundness: 0.35,
+                segments: 8,
+                thickness: 1.5,
+                color: color(95, 112, 132, 185),
+            },
+        )?;
+        draw.line(
+            Point {
+                x: math::float(bx + bw * 0.5),
+                y: math::float(by + 6.0),
+            },
+            Point {
+                x: math::float(bx + bw * 0.5),
+                y: math::float(by + bh - 6.0),
+            },
+            1.0,
+            color(95, 112, 132, 150),
+        )?;
+        let (avail_l, avail_r) = {
+            let messages = self.context.messages.borrow();
+            messages::model(&messages.state)
+                .ok()
+                .and_then(|m| m.get_meta().ok())
+                .map(|meta| {
+                    (
+                        meta.get_lane_change_available_left(),
+                        meta.get_lane_change_available_right(),
+                    )
+                })
+                .unwrap_or((false, false))
+        };
+        for (side_lbl, code, avail, sx) in [
+            ("L", self.left_lane_line, avail_l, bx + 6.0),
+            ("R", self.right_lane_line, avail_r, bx + 56.0),
+        ] {
+            style::text(
+                draw,
+                Text {
+                    value: side_lbl,
+                    position: [sx, by + 7.0],
+                    size: 14.0,
+                    font: Font::Display,
+                    color: color(175, 185, 198, 230),
+                    anchor: Anchor::LeftTop,
+                    border: 0.0,
+                    shadow: 1.0,
+                    y_offset: 0.0,
+                },
+            )?;
+            let (tint, is_dashed, is_double, tag) = lane_visual_style(code, avail);
+            let gx = sx + 14.0;
+            let gy0 = by + 6.0;
+            let gy1 = by + bh - 6.0;
+            if tag != "-" {
+                let offsets: &[f64] = if is_double { &[0.0, 4.0] } else { &[0.0] };
+                for &dx in offsets {
+                    let lx = gx + dx;
+                    if is_dashed {
+                        for seg_y in [gy0, gy0 + 7.0, gy0 + 14.0] {
+                            draw.line(
+                                Point {
+                                    x: math::float(lx),
+                                    y: math::float(seg_y),
+                                },
+                                Point {
+                                    x: math::float(lx),
+                                    y: math::float(seg_y + 4.0),
+                                },
+                                2.5,
+                                tint,
+                            )?;
+                        }
+                    } else {
+                        draw.line(
+                            Point {
+                                x: math::float(lx),
+                                y: math::float(gy0),
+                            },
+                            Point {
+                                x: math::float(lx),
+                                y: math::float(gy1),
+                            },
+                            2.5,
+                            tint,
+                        )?;
+                    }
+                }
+            }
+            let tx = gx + if is_double { 11.0 } else { 8.0 };
+            style::text(
+                draw,
+                Text {
+                    value: tag,
+                    position: [tx, by + 7.0],
+                    size: 14.0,
+                    font: Font::Display,
+                    color: tint,
+                    anchor: Anchor::LeftTop,
+                    border: 0.0,
+                    shadow: 1.0,
+                    y_offset: 0.0,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn panel_clean(&self, draw: &mut dyn Draw) -> Result<(), Error> {
+        let rect = self.state.rect;
+        let (started, metric, share_data) = {
+            let ui = self.context.ui.borrow();
+            (ui.started, ui.realtime.value.is_metric, ui.slow.share_data)
+        };
+        if started && !self.egpu_badge_visible() {
+            self.draw_mini_lane_type_badge(draw, rect)?;
+        }
+        let card_w = 186.0;
+        let card_h = 122.0;
+        let card_x = (f64::from(rect.x) + 10.0).trunc();
+        let card_y = (f64::from(rect.y) + f64::from(rect.height) - card_h - 10.0).trunc();
+
+        // Compact Lane vs Laneless pill cleanly above the speed card
+        let active_lane = messages::controls_state(&self.context.messages.borrow().state)
+            .map(|c| c.get_active_lane_line())
+            .unwrap_or(false);
+        let (lm_bg, lm_bd, lm_fg, lm_txt) = if self.engaged && active_lane {
+            (
+                color(6, 22, 38, 175),
+                color(0, 195, 255, 240),
+                color(95, 225, 255, 250),
+                "레인모드",
+            )
+        } else if self.engaged {
+            (
+                color(6, 28, 16, 175),
+                color(18, 245, 115, 235),
+                color(115, 255, 150, 250),
+                "레인리스",
+            )
+        } else {
+            (
+                color(10, 14, 20, 145),
+                color(135, 145, 158, 165),
+                color(175, 185, 198, 200),
+                if active_lane { "레인모드" } else { "레인리스" },
+            )
+        };
+        let lm_pill = Rect {
+            x: math::float(card_x),
+            y: math::float(card_y - 26.0),
+            width: 78.0,
+            height: 22.0,
+        };
+        draw.rounded_segments(lm_pill, 0.35, 6, lm_bg, false)?;
+        draw.rounded_outline(
+            lm_pill,
+            RoundedOutline {
+                roundness: 0.35,
+                segments: 6,
+                thickness: 1.5,
+                color: lm_bd,
+            },
+        )?;
+        style::text(
+            draw,
+            Text {
+                value: lm_txt,
+                position: [card_x + 39.0, card_y - 15.0],
+                size: 14.0,
+                font: Font::Display,
+                color: lm_fg,
+                anchor: Anchor::Center,
+                border: 0.0,
+                shadow: 1.0,
+                y_offset: 0.0,
+            },
+        )?;
+
+        // Main bottom-left dark translucent speed card (no wavy speed_bg.png)
+        let card = Rect {
+            x: math::float(card_x),
+            y: math::float(card_y),
+            width: math::float(card_w),
+            height: math::float(card_h),
+        };
+        draw.rounded_segments(card, 0.22, 8, color(8, 12, 18, 145), false)?;
+        draw.rounded_outline(
+            card,
+            RoundedOutline {
+                roundness: 0.22,
+                segments: 8,
+                thickness: 1.0,
+                color: color(255, 255, 255, 38),
+            },
+        )?;
+
+        let (mode_text, mode_color) = if self.debug_speed {
+            ("safe".into(), GREEN)
+        } else {
+            common::driving_mode(&self.context)?
+        };
+        if !mode_text.is_empty() {
+            style::text(
+                draw,
+                Text {
+                    value: &mode_text,
+                    position: [card_x + 10.0, card_y + 6.0],
+                    size: 18.0,
+                    font: Font::Display,
+                    color: mode_color,
+                    anchor: Anchor::LeftTop,
+                    border: 1.0,
+                    shadow: 1.5,
+                    y_offset: 0.0,
+                },
+            )?;
+        }
+
+        let cur_speed_int = if self.debug_speed {
+            123
+        } else {
+            self.speed.round() as i32
+        };
+        let cur_text = cur_speed_int.to_string();
+        let cur_font = if cur_speed_int >= 100 { 56.0 } else { 64.0 };
+        style::text(
+            draw,
+            Text {
+                value: &cur_text,
+                position: [card_x + 10.0, card_y + 24.0],
+                size: cur_font,
+                font: Font::Display,
+                color: WHITE,
+                anchor: Anchor::LeftTop,
+                border: 1.5,
+                shadow: 2.0,
+                y_offset: 0.0,
+            },
+        )?;
+
+        let speed_scale = if metric { 1.0 } else { 0.621371 };
+        let show_set = self.debug_speed || (self.engaged && self.cruise_set);
+        let set_text = if self.debug_speed {
+            "123".into()
+        } else if self.engaged && self.cruise_set {
+            format!("{:.0}", self.set_speed * speed_scale)
+        } else {
+            "--".into()
+        };
+        let set_cx = card_x + 150.0;
+        let set_color = if show_set {
+            color(0, 255, 90, 240)
+        } else {
+            color(160, 170, 180, 200)
+        };
+        let set_lbl_sz = text_layout::measure(draw, Font::Display, "SET", 14.0, 0.0);
+        style::text(
+            draw,
+            Text {
+                value: "SET",
+                position: [(set_cx - f64::from(set_lbl_sz.x) * 0.5).trunc(), card_y + 18.0],
+                size: 14.0,
+                font: Font::Display,
+                color: color(175, 190, 205, 220),
+                anchor: Anchor::LeftTop,
+                border: 0.5,
+                shadow: 1.0,
+                y_offset: 0.0,
+            },
+        )?;
+        let set_font = if set_text.len() >= 3 { 30.0 } else { 34.0 };
+        let set_val_sz = text_layout::measure(draw, Font::Display, &set_text, set_font, 0.0);
+        style::text(
+            draw,
+            Text {
+                value: &set_text,
+                position: [(set_cx - f64::from(set_val_sz.x) * 0.5).trunc(), card_y + 38.0],
+                size: set_font,
+                font: Font::Display,
+                color: set_color,
+                anchor: Anchor::LeftTop,
+                border: 1.0,
+                shadow: 2.0,
+                y_offset: 0.0,
+            },
+        )?;
+
+        // Bottom strip: Gear + Gap + vNAVI/TMAP + Junction
+        let strip_y = card_y + card_h - 30.0;
+        let gear = common::gear(&self.context)?;
+        let gear_rect = Rect {
+            x: math::float(card_x + 8.0),
+            y: math::float(strip_y),
+            width: 28.0,
+            height: 24.0,
+        };
+        draw.rounded_segments(gear_rect, 0.25, 6, color(0, 0, 0, 150), false)?;
+        draw.rounded_outline(
+            gear_rect,
+            RoundedOutline {
+                roundness: 0.25,
+                segments: 6,
+                thickness: 2.0,
+                color: color(0, 235, 80, 230),
+            },
+        )?;
+        let g_sz = text_layout::measure(draw, Font::Display, &gear, 19.0, 0.0);
+        paint::text(
+            draw,
+            Point {
+                x: gear_rect.x + (gear_rect.width - g_sz.x) * 0.5,
+                y: gear_rect.y + (gear_rect.height - g_sz.y) * 0.5,
+            },
+            paint::Text {
+                value: &gear,
+                font: Font::Display,
+                size: 19.0,
+                color: WHITE,
+                spacing: 0.0,
+            },
+        )?;
+
+        let gap = match self.context.params.integer("LongitudinalPersonality") {
+            Ok(value) => i64::from(value) + 1,
+            Err(_) => 1,
+        };
+        let gap_rect = Rect {
+            x: math::float(card_x + 41.0),
+            y: math::float(strip_y),
+            width: 40.0,
+            height: 24.0,
+        };
+        draw.rounded_segments(gap_rect, 0.25, 6, color(0, 0, 0, 150), false)?;
+        draw.rounded_outline(
+            gap_rect,
+            RoundedOutline {
+                roundness: 0.25,
+                segments: 6,
+                thickness: 1.5,
+                color: color(130, 210, 255, 210),
+            },
+        )?;
+        let gap_str = format!("G{gap}");
+        style::text(
+            draw,
+            Text {
+                value: &gap_str,
+                position: [card_x + 61.0, strip_y + 12.0],
+                size: 16.0,
+                font: Font::Display,
+                color: WHITE,
+                anchor: Anchor::Center,
+                border: 0.5,
+                shadow: 1.0,
+                y_offset: 0.0,
+            },
+        )?;
+
+        let (override_, navi_status) = {
+            let messages = self.context.messages.borrow();
+            let man = messages::carrot_man(&messages.state)?;
+            let source = man
+                .get_desired_source()
+                .map_err(crate::Error::from)?
+                .to_str()
+                .map_err(crate::Error::from)?;
+            let provider = man
+                .get_decel_provider()
+                .map_err(crate::Error::from)?
+                .to_str()
+                .map_err(crate::Error::from)?;
+            let ov = SetSpeed {
+                cruise_target: Some(f64::from(
+                    messages::longitudinal_plan(&messages.state)?.get_cruise_target(),
+                )),
+                desired_speed: Some(f64::from(man.get_desired_speed())),
+                source,
+                provider,
+                set_speed_kph: self.set_speed,
+                max_label: &self.context.tr("MAX"),
+                vehicle_navi_active: false,
+            }
+            .compute();
+            let topic = messages
+                .state
+                .topic("carrotNavi")
+                .map_err(crate::Error::from)?;
+            let connected = topic.alive
+                && topic.valid
+                && messages::carrot_navi(&messages.state)?.get_connected();
+            let remote = man
+                .get_remote()
+                .map_err(crate::Error::from)?
+                .to_str()
+                .map_err(crate::Error::from)?;
+            let nav_st = Navigation {
+                vehicle_available: man.get_vehicle_navi_available(),
+                external_active: crate::onroad::hud::presentation::external_connected(
+                    remote, connected,
+                ),
+                owner: man
+                    .get_navi_owner()
+                    .map_err(crate::Error::from)?
+                    .to_str()
+                    .map_err(crate::Error::from)?,
+                lifecycle: man
+                    .get_navi_lifecycle()
+                    .map_err(crate::Error::from)?
+                    .to_str()
+                    .map_err(crate::Error::from)?,
+            }
+            .status()
+            .map(|(t, m)| (t.to_owned(), m));
+            (ov, nav_st)
+        };
+
+        let navi_lavender = color(199, 125, 255, 235);
+        if let Some((navi_label, navi_mode)) = navi_status {
+            let navi_color = if navi_mode == ColorMode::Vehicle {
+                navi_lavender
+            } else {
+                color(244, 172, 54, 235)
+            };
+            style::text(
+                draw,
+                Text {
+                    value: &navi_label,
+                    position: [card_x + 88.0, strip_y + 3.0],
+                    size: 17.0,
+                    font: Font::Display,
+                    color: navi_color,
+                    anchor: Anchor::LeftTop,
+                    border: 0.5,
+                    shadow: 1.5,
+                    y_offset: 0.0,
+                },
+            )?;
+        }
+        let junction_badge = format_junction_badge(
+            self.junction_type,
+            self.junction_side,
+            self.junction_distance,
+        );
+        if !junction_badge.is_empty() {
+            style::text(
+                draw,
+                Text {
+                    value: &junction_badge,
+                    position: [card_x + card_w + 8.0, strip_y + 3.0],
+                    size: 17.0,
+                    font: Font::Display,
+                    color: navi_lavender,
+                    anchor: Anchor::LeftTop,
+                    border: 1.0,
+                    shadow: 1.5,
+                    y_offset: 0.0,
+                },
+            )?;
+        }
+
+        // Right-side vertical target & curve speed pills
+        let pill_w = 104.0;
+        let pill_h = 34.0;
+        let pill_x = (f64::from(rect.x)
+            + f64::from(rect.width)
+            - if share_data { 198.0 } else { 118.0 })
+        .trunc();
+        let mut pill_y = (f64::from(rect.y) + 46.0).trunc();
+        if override_.active || self.debug_speed {
+            let (ov_text, ov_lbl, ov_col) = if self.debug_speed {
+                ("111".into(), "회전".into(), color(255, 165, 0, 235))
+            } else {
+                (
+                    format!("{:.0}", override_.speed_kph * speed_scale),
+                    ko_override_label(&override_.label),
+                    match override_.speed_color_mode {
+                        2 => color(255, 165, 0, 235),
+                        3 => color(199, 125, 255, 235),
+                        4 => color(244, 172, 54, 235),
+                        _ => color(0, 255, 90, 235),
+                    },
+                )
+            };
+            let pill = Rect {
+                x: math::float(pill_x),
+                y: math::float(pill_y),
+                width: math::float(pill_w),
+                height: math::float(pill_h),
+            };
+            draw.rounded_segments(pill, 0.3, 8, color(10, 14, 22, 165), false)?;
+            draw.rounded_outline(
+                pill,
+                RoundedOutline {
+                    roundness: 0.3,
+                    segments: 8,
+                    thickness: 1.5,
+                    color: ov_col,
+                },
+            )?;
+            style::text(
+                draw,
+                Text {
+                    value: &ov_lbl,
+                    position: [pill_x + 8.0, pill_y + 9.0],
+                    size: 15.0,
+                    font: Font::Display,
+                    color: ov_col,
+                    anchor: Anchor::LeftTop,
+                    border: 0.0,
+                    shadow: 1.0,
+                    y_offset: 0.0,
+                },
+            )?;
+            let ov_sz = text_layout::measure(draw, Font::Display, &ov_text, 25.0, 0.0);
+            style::text(
+                draw,
+                Text {
+                    value: &ov_text,
+                    position: [(pill_x + pill_w - 8.0 - f64::from(ov_sz.x)).trunc(), pill_y + 4.0],
+                    size: 25.0,
+                    font: Font::Display,
+                    color: ov_col,
+                    anchor: Anchor::LeftTop,
+                    border: 0.5,
+                    shadow: 1.5,
+                    y_offset: 0.0,
+                },
+            )?;
+            pill_y += 40.0;
+        }
+        if self.curve_speed.is_finite() && self.curve_speed > 0.0 && self.curve_speed < 250.0 {
+            let curve_text = format!("{:.0}", self.curve_speed * speed_scale);
+            let curve_lbl = if self.curve_is_ramp { "램프" } else { "커브" };
+            let pill = Rect {
+                x: math::float(pill_x),
+                y: math::float(pill_y),
+                width: math::float(pill_w),
+                height: math::float(pill_h),
+            };
+            draw.rounded_segments(pill, 0.3, 8, color(10, 14, 22, 165), false)?;
+            draw.rounded_outline(
+                pill,
+                RoundedOutline {
+                    roundness: 0.3,
+                    segments: 8,
+                    thickness: 1.5,
+                    color: navi_lavender,
+                },
+            )?;
+            style::text(
+                draw,
+                Text {
+                    value: curve_lbl,
+                    position: [pill_x + 8.0, pill_y + 9.0],
+                    size: 15.0,
+                    font: Font::Display,
+                    color: navi_lavender,
+                    anchor: Anchor::LeftTop,
+                    border: 0.0,
+                    shadow: 1.0,
+                    y_offset: 0.0,
+                },
+            )?;
+            let cv_sz = text_layout::measure(draw, Font::Display, &curve_text, 25.0, 0.0);
+            style::text(
+                draw,
+                Text {
+                    value: &curve_text,
+                    position: [(pill_x + pill_w - 8.0 - f64::from(cv_sz.x)).trunc(), pill_y + 4.0],
+                    size: 25.0,
+                    font: Font::Display,
+                    color: navi_lavender,
+                    anchor: Anchor::LeftTop,
+                    border: 0.5,
+                    shadow: 1.5,
+                    y_offset: 0.0,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn panel(&self, draw: &mut dyn Draw) -> Result<(), Error> {
+        if self.clean_hud {
+            return self.panel_clean(draw);
+        }"""
+
+MICI_SIDE_CLEAN_OLD = """        let messages = self.context.messages.borrow();
+        let temps = messages::device_state(&messages.state)?
+            .get_cpu_temp_c()
+            .map_err(crate::Error::from)?;
+        let cpu = if temps.is_empty() {
+            "CPU: --".into()
+        } else {
+            format!(
+                "CPU: {:.0}",
+                temps.iter().map(f64::from).sum::<f64>() / f64::from(temps.len())
+            )
+        };
+        let ratio = format!(
+            "SR: {:.1}",
+            messages::live_parameters(&messages.state)?.get_steer_ratio()
+        );
+        let road = messages::carrot_man(&messages.state)?
+            .get_sz_pos_road_name()
+            .map_err(crate::Error::from)?
+            .to_str()
+            .map_err(crate::Error::from)?;
+        let font = ((f64::from(wheel.height) * 1.1).trunc() * 0.33)
+            .trunc()
+            .max(18.0);
+        let sizes = [&cpu, &ratio, road]
+            .map(|text| text_layout::measure(draw, Font::Medium, text, font, 0.0));
+        let gap = (font * 0.15).trunc().max(4.0);
+        let total = f64::from(sizes[0].y)
+            + gap
+            + f64::from(sizes[1].y)
+            + if road.is_empty() {
+                0.0
+            } else {
+                gap + f64::from(sizes[2].y)
+            };
+        let mut line_y = y - total / 2.0;
+        for (text, size) in [&cpu, &ratio, road].into_iter().zip(sizes) {
+            if !text.is_empty() {
+                style::text(
+                    draw,
+                    Text {
+                        value: text,
+                        position: [right + 25.0, line_y],
+                        size: font,
+                        font: Font::Display,
+                        color: color(255, 255, 255, 210),
+                        anchor: Anchor::LeftTop,
+                        border: 1.0,
+                        shadow: 8.0,
+                        y_offset: 0.0,
+                    },
+                )?;
+                line_y += f64::from(size.y) + gap;
+            }
+        }"""
+
+MICI_SIDE_CLEAN_NEW = """        let messages = self.context.messages.borrow();
+        let temps = messages::device_state(&messages.state)?
+            .get_cpu_temp_c()
+            .map_err(crate::Error::from)?;
+        if self.clean_hud {
+            let cpu = if temps.is_empty() {
+                "--°C".into()
+            } else {
+                format!(
+                    "{:.0}°C",
+                    temps.iter().map(f64::from).sum::<f64>() / f64::from(temps.len())
+                )
+            };
+            let ratio = format!(
+                "SR {:.1}",
+                messages::live_parameters(&messages.state)?.get_steer_ratio()
+            );
+            let info_x = right + 10.0;
+            let font = 16.0;
+            let c_sz = text_layout::measure(draw, Font::Display, &cpu, font, 0.0);
+            let s_sz = text_layout::measure(draw, Font::Display, &ratio, font, 0.0);
+            let gap = 2.0;
+            let base_y = (y - 5.0) - (f64::from(c_sz.y) + gap + f64::from(s_sz.y)) / 2.0;
+            for (text, ly) in [(&cpu, base_y), (&ratio, base_y + f64::from(c_sz.y) + gap)] {
+                style::text(
+                    draw,
+                    Text {
+                        value: text,
+                        position: [info_x, ly],
+                        size: font,
+                        font: Font::Display,
+                        color: color(220, 230, 240, 220),
+                        anchor: Anchor::LeftTop,
+                        border: 1.0,
+                        shadow: 1.5,
+                        y_offset: 0.0,
+                    },
+                )?;
+            }
+            return Ok(());
+        }
+        let cpu = if temps.is_empty() {
+            "CPU: --".into()
+        } else {
+            format!(
+                "CPU: {:.0}",
+                temps.iter().map(f64::from).sum::<f64>() / f64::from(temps.len())
+            )
+        };
+        let ratio = format!(
+            "SR: {:.1}",
+            messages::live_parameters(&messages.state)?.get_steer_ratio()
+        );
+        let road = messages::carrot_man(&messages.state)?
+            .get_sz_pos_road_name()
+            .map_err(crate::Error::from)?
+            .to_str()
+            .map_err(crate::Error::from)?;
+        let font = ((f64::from(wheel.height) * 1.1).trunc() * 0.33)
+            .trunc()
+            .max(18.0);
+        let sizes = [&cpu, &ratio, road]
+            .map(|text| text_layout::measure(draw, Font::Medium, text, font, 0.0));
+        let gap = (font * 0.15).trunc().max(4.0);
+        let total = f64::from(sizes[0].y)
+            + gap
+            + f64::from(sizes[1].y)
+            + if road.is_empty() {
+                0.0
+            } else {
+                gap + f64::from(sizes[2].y)
+            };
+        let mut line_y = y - total / 2.0;
+        for (text, size) in [&cpu, &ratio, road].into_iter().zip(sizes) {
+            if !text.is_empty() {
+                style::text(
+                    draw,
+                    Text {
+                        value: text,
+                        position: [right + 25.0, line_y],
+                        size: font,
+                        font: Font::Display,
+                        color: color(255, 255, 255, 210),
+                        anchor: Anchor::LeftTop,
+                        border: 1.0,
+                        shadow: 8.0,
+                        y_offset: 0.0,
+                    },
+                )?;
+                line_y += f64::from(size.y) + gap;
+            }
+        }"""
+
 PATCH_OPS = [
     ("opendbc_repo/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc", DBC_4DC_OLD, DBC_4DC_NEW, "dbc_gen_4dc"),
     ("opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc", DBC_4DC_OLD, DBC_4DC_NEW, "dbc_main_4dc"),
     ("opendbc_repo/opendbc/car/car.capnp", CAPNP_OLD, CAPNP_NEW, "car_capnp_fields"),
+    ("openpilot/common/params_keys.h", PARAMS_KEYS_OLD, PARAMS_KEYS_NEW, "params_keys_21"),
     ("rust/crates/card/src/brands/hyundai/ccnc_display.rs", CCNC_OLD, CCNC_NEW, "ccnc_ioniq5n"),
+    ("rust/crates/card/src/brands/hyundai/controller_hud.rs", CARD_HUD_DASHED_OLD, CARD_HUD_DASHED_NEW, "card_hud_dashed"),
+    ("rust/crates/card/src/brands/hyundai/controller_fd.rs", CARD_FD_RADAR_OLD, CARD_FD_RADAR_NEW, "card_fd_radar"),
     ("rust/crates/card/src/brands/hyundai/parser_inputs.rs", PARSER_4DC_OLD, PARSER_4DC_NEW, "parser_4dc"),
     ("rust/crates/card/src/brands/hyundai/monitor.rs", MONITOR_4DC_OLD, MONITOR_4DC_NEW, "monitor_4dc"),
     ("rust/crates/card/src/brands/hyundai/state_canfd.rs", CANFD_BSD_OLD, CANFD_BSD_NEW, "canfd_left_bsd"),
@@ -3186,6 +5294,7 @@ PATCH_OPS = [
     ("rust/crates/carrot-man/src/serv/tick.rs", CM_TICK_PURE_CAN_INJECT_OLD, CM_TICK_PURE_CAN_INJECT_NEW, "cm_tick_inject"),
     ("rust/crates/carrot-man/src/serv/tick.rs", CM_TICK_FORK_CAP_OLD, CM_TICK_FORK_CAP_NEW, "cm_tick_fcap"),
     ("rust/crates/blink/src/tbt.rs", BLINK_TBT_CAR_OLD, BLINK_TBT_CAR_NEW, "blink_tbt_car"),
+    ("rust/crates/blink/src/tbt.rs", BLINK_TBT_GAP_OLD, BLINK_TBT_GAP_NEW, "blink_tbt_gap_overtake"),
     ("rust/crates/blink/src/tbt.rs", BLINK_TBT_CAND_OLD, BLINK_TBT_CAND_NEW, "blink_tbt_cand"),
     ("rust/crates/blink/src/tbt.rs", BLINK_TBT_INPUT_OLD, BLINK_TBT_INPUT_NEW, "blink_tbt_input"),
     ("rust/crates/blink/src/tbt.rs", BLINK_TBT_UPDATE_OLD, BLINK_TBT_UPDATE_NEW, "blink_tbt_update"),
@@ -3194,30 +5303,43 @@ PATCH_OPS = [
     ("rust/crates/blink/src/tbt_tests.rs", BLINK_TBT_TEST_EDGE_OLD, BLINK_TBT_TEST_EDGE_NEW, "blink_tbt_test_edge"),
     ("rust/crates/blink/src/tbt_tests.rs", BLINK_TBT_TEST_NEW_OLD, BLINK_TBT_TEST_NEW_NEW, "blink_tbt_test_new"),
     ("rust/crates/blink/src/tbt_tests.rs", BLINK_MAJOR6_TEST_OLD, BLINK_MAJOR6_TEST_NEW, "blink_major6_test"),
+    ("rust/crates/blink/src/tbt_tests.rs", BLINK_V12_TESTS_OLD, BLINK_V12_TESTS_NEW, "blink_v12_tests"),
     ("rust/crates/blink/src/observed.rs", BLINK_OBS_META_OLD, BLINK_OBS_META_NEW, "blink_obs_meta"),
     ("rust/crates/blink/src/observed.rs", BLINK_OBS_LS_OLD, BLINK_OBS_LS_NEW, "blink_obs_ls"),
     ("rust/crates/blink/src/snapshot.rs", BLINK_SNAP_OLD, BLINK_SNAP_NEW, "blink_snap"),
     ("rust/crates/blink/src/snapshot.rs", BLINK_SNAP_META_OLD, BLINK_SNAP_META_NEW, "blink_snap_meta"),
     ("rust/crates/blink/src/display.rs", BLINK_DISP_IN_OLD, BLINK_DISP_IN_NEW, "blink_disp_in"),
     ("rust/crates/blink/src/display.rs", BLINK_DISP_TBT_OLD, BLINK_DISP_TBT_NEW, "blink_disp_tbt"),
+    ("rust/crates/blink/src/source.rs", BLINK_SRC_IMP_OLD, BLINK_SRC_IMP_NEW, "blink_src_imp"),
+    ("rust/crates/blink/src/source.rs", BLINK_SRC_STRUCT_OLD, BLINK_SRC_STRUCT_NEW, "blink_src_struct"),
+    ("rust/crates/blink/src/source.rs", BLINK_SRC_NEW_OLD, BLINK_SRC_NEW_NEW, "blink_src_new"),
     ("rust/crates/blink/src/source.rs", BLINK_SRC_LANE_REQ_OLD, BLINK_SRC_LANE_REQ_NEW, "blink_src_lreq"),
     ("rust/crates/blink/src/source.rs", BLINK_SRC_HW_OLD, BLINK_SRC_HW_NEW, "blink_src_hw"),
+    ("rust/crates/blink/src/source.rs", BLINK_SRC_FC_GATE_OLD, BLINK_SRC_FC_GATE_NEW, "blink_src_fc_gate"),
     ("rust/crates/blink/src/source.rs", BLINK_SRC_FC_OLD, BLINK_SRC_FC_NEW, "blink_src_fc"),
     ("rust/crates/blink/src/source.rs", BLINK_SRC_TBT_IN_OLD, BLINK_SRC_TBT_IN_NEW, "blink_src_tbt_in"),
     ("rust/crates/blink/src/source.rs", BLINK_SRC_LS_OLD, BLINK_SRC_LS_NEW, "blink_src_ls"),
+    ("rust/crates/blink/src/source.rs", BLINK_SRC_OVERTAKE_OLD, BLINK_SRC_OVERTAKE_NEW, "blink_src_overtake"),
     ("rust/crates/blink/src/source.rs", BLINK_SRC_DISP_OLD, BLINK_SRC_DISP_NEW, "blink_src_disp"),
     ("rust/crates/blink/src/source.rs", BLINK_SRC_LANE_MATCH_OLD, BLINK_SRC_LANE_MATCH_NEW, "blink_src_lmatch"),
     ("rust/crates/drivingd/src/indicator.rs", DRV_IND_FN_OLD, DRV_IND_FN_NEW, "drv_ind_fn"),
     ("rust/crates/drivingd/src/indicator.rs", DRV_IND_CALL_OLD, DRV_IND_CALL_NEW, "drv_ind_call"),
     ("rust/crates/drivingd/src/indicator.rs", DRV_IND_RET_OLD, DRV_IND_RET_NEW, "drv_ind_ret"),
+    ("rust/crates/drivingd/src/parameters.rs", DRV_PARAM_CFG_OLD, DRV_PARAM_CFG_NEW, "drv_param_t4b"),
+    ("rust/crates/desire/src/types.rs", DESIRE_CFG_OLD, DESIRE_CFG_NEW, "desire_cfg_t4b"),
     ("rust/crates/desire/src/types.rs", DESIRE_TYPES_OLD, DESIRE_TYPES_NEW, "desire_types"),
     ("rust/crates/desire/src/helper.rs", DESIRE_HELPER_FIELD_OLD, DESIRE_HELPER_FIELD_NEW, "dh_field"),
     ("rust/crates/desire/src/helper.rs", DESIRE_HELPER_INIT_OLD, DESIRE_HELPER_INIT_NEW, "dh_init"),
+    ("rust/crates/desire/src/helper.rs", DH_T4B_FIELD_OLD, DH_T4B_FIELD_NEW, "dh_t4b_field"),
+    ("rust/crates/desire/src/helper.rs", DH_T4B_INIT_OLD, DH_T4B_INIT_NEW, "dh_t4b_init"),
     ("rust/crates/desire/src/helper.rs", DESIRE_HELPER_SET_OLD, DESIRE_HELPER_SET_NEW, "dh_set"),
     ("rust/crates/desire/src/helper.rs", DESIRE_HELPER_REQ_OLD, DESIRE_HELPER_REQ_NEW, "dh_req"),
     ("rust/crates/desire/src/helper.rs", DESIRE_HELPER_INP_OLD, DESIRE_HELPER_INP_NEW, "dh_inp"),
+    ("rust/crates/desire/src/helper.rs", DH_T4B_BLOCKED_OLD, DH_T4B_BLOCKED_NEW, "dh_t4b_blocked"),
     ("rust/crates/desire/src/helper.rs", DH_TBT_LANE_CLAMP_OLD, DH_TBT_LANE_CLAMP_NEW, "dh_tbt_lane_clamp"),
+    ("rust/crates/desire/src/helper.rs", DH_T4B_LOGIC_OLD, DH_T4B_LOGIC_NEW, "dh_t4b_logic"),
     ("rust/crates/desire/src/helper.rs", DH_MAJOR5_TEST_OLD, DH_MAJOR5_TEST_NEW, "dh_major5_test"),
+    ("rust/crates/controlsd/src/controller.rs", CTRLSD_HSSR_OLD, CTRLSD_HSSR_NEW, "ctrlsd_hssr"),
     ("rust/crates/ui-core/src/indicator_display.rs", UICORE_IND_ORIGIN_OLD, UICORE_IND_ORIGIN_NEW, "uicore_ind_origin"),
     ("rust/crates/ui-core/src/indicator_display.rs", UICORE_IND_LINES_OLD, UICORE_IND_LINES_NEW, "uicore_ind_lines"),
     ("rust/crates/ui-application/src/indicator_display.rs", UI_IND_ORIGIN_OLD, UI_IND_ORIGIN_NEW, "ui_ind_origin"),
@@ -3225,12 +5347,83 @@ PATCH_OPS = [
     ("rust/crates/ui-application/src/indicator_display.rs", UI_IND_TEST_OLD, UI_IND_TEST_NEW, "ui_ind_test"),
     ("rust/crates/ui-application/src/mici/onroad/model_renderer/mod.rs", MICI_MR_MOD_OLD, MICI_MR_MOD_NEW, "mici_mr_mod"),
     ("rust/crates/ui-application/src/mici/onroad/model_renderer/mod.rs", MICI_MR_PAINT_OLD, MICI_MR_PAINT_NEW, "mici_mr_paint"),
+    ("rust/crates/ui-application/src/mici/onroad/model_renderer/drawing.rs", MICI_MR_BUSLANE_OLD, MICI_MR_BUSLANE_NEW, "mici_mr_buslane"),
     ("rust/crates/ui-application/src/mici/onroad/model_renderer/drawing.rs", MICI_MR_DRAW_OLD, MICI_MR_DRAW_NEW, "mici_mr_draw"),
     ("rust/crates/ui-application/src/mici/onroad/hud/renderer.rs", MICI_HUD_KEY_OLD, MICI_HUD_KEY_NEW, "mici_hud_key"),
+    ("rust/crates/ui-application/src/mici/onroad/hud/renderer.rs", MICI_HUD_FIELDS_OLD, MICI_HUD_FIELDS_NEW, "mici_hud_fields"),
+    ("rust/crates/ui-application/src/mici/onroad/hud/renderer.rs", MICI_HUD_INIT_OLD, MICI_HUD_INIT_NEW, "mici_hud_init"),
+    ("rust/crates/ui-application/src/mici/onroad/hud/renderer.rs", MICI_HUD_ANIM_OLD, MICI_HUD_ANIM_NEW, "mici_hud_anim"),
+    ("rust/crates/ui-application/src/mici/onroad/hud/renderer.rs", MICI_HUD_UPD_RESET_OLD, MICI_HUD_UPD_RESET_NEW, "mici_hud_upd_reset"),
+    ("rust/crates/ui-application/src/mici/onroad/hud/renderer.rs", MICI_HUD_UPD_SET_OLD, MICI_HUD_UPD_SET_NEW, "mici_hud_upd_set"),
     ("rust/crates/ui-application/src/mici/onroad/hud/renderer.rs", MICI_HUD_KEY_VAL_OLD, MICI_HUD_KEY_VAL_NEW, "mici_hud_key_val"),
     ("rust/crates/ui-application/src/mici/onroad/hud/renderer.rs", MICI_HUD_IND_DRAW_OLD, MICI_HUD_IND_DRAW_NEW, "mici_hud_ind_draw"),
+    ("rust/crates/ui-application/src/mici/onroad/hud/renderer/panel.rs", MICI_PANEL_CLEAN_OLD, MICI_PANEL_CLEAN_NEW, "mici_panel_clean"),
     ("rust/crates/ui-application/src/mici/onroad/hud/renderer/panel.rs", MICI_HUD_PILL_OLD, MICI_HUD_PILL_NEW, "mici_hud_pill"),
+    ("rust/crates/ui-application/src/mici/onroad/hud/renderer/side.rs", MICI_SIDE_CLEAN_OLD, MICI_SIDE_CLEAN_NEW, "mici_side_clean"),
 ]
+
+
+def patch_carrot_settings_json(root: Path, check: bool):
+    rel = "openpilot/selfdrive/carrot_settings.json"
+    fp = root / rel
+    if not fp.exists():
+        print(f"[FAIL] missing file: {rel}")
+        return 0, 0, 1, None
+    orig = fp.read_text(encoding="utf-8")
+    data = json.loads(orig)
+    changed = False
+
+    menu = data.setdefault("menu", [])
+    existing_cat = next((i for i, c in enumerate(menu) if c.get("id") == "PATCH_EXP"), None)
+    if existing_cat is None:
+        menu.append(PATCH_MENU_CATEGORY)
+        changed = True
+    elif menu[existing_cat] != PATCH_MENU_CATEGORY:
+        menu[existing_cat] = PATCH_MENU_CATEGORY
+        changed = True
+
+    params = data.setdefault("params", [])
+    patch_names = {item["name"] for item in PATCH_SETTING_PARAMS}
+    seen_patch = set()
+    deduped = []
+    for p in params:
+        nm = p.get("name")
+        if nm and nm.startswith("PatchCan") and nm not in patch_names:
+            changed = True
+            continue
+        if nm in patch_names:
+            if nm in seen_patch:
+                changed = True
+                continue
+            seen_patch.add(nm)
+        deduped.append(p)
+    if len(deduped) != len(params):
+        params[:] = deduped
+
+    by_name = {p.get("name"): idx for idx, p in enumerate(params) if p.get("name")}
+    for item in PATCH_SETTING_PARAMS:
+        nm = item["name"]
+        if nm not in by_name:
+            params.append(item)
+            by_name[nm] = len(params) - 1
+            changed = True
+        elif params[by_name[nm]] != item:
+            params[by_name[nm]] = item
+            changed = True
+
+    all_names = [p.get("name") for p in params if p.get("name")]
+    if len(all_names) != len(set(all_names)):
+        dups = sorted({n for n in all_names if all_names.count(n) > 1})
+        print(f"[FAIL] duplicate param names in {rel}: {dups}")
+        return 0, 0, 1, None
+
+    if not changed:
+        if check:
+            print(f"[ALREADY] carrot_settings_patch_exp ({rel})")
+        return 0, 1, 0, None
+    if check:
+        print(f"[READY]   carrot_settings_patch_exp ({rel})")
+    return 1, 0, 0, (fp, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def sync_installed_dbc(root: Path):
@@ -3292,6 +5485,13 @@ def main():
                 failed += 1
         if txt != orig:
             pending_writes[fp] = txt
+
+    sa, sal, sf, sw = patch_carrot_settings_json(root, args.check)
+    applied += sa
+    already += sal
+    failed += sf
+    if sw is not None:
+        pending_writes[sw[0]] = sw[1]
 
     if failed:
         print(f"\nSUMMARY: {applied} ready, {already} already, {failed} FAILED (no files written).")
