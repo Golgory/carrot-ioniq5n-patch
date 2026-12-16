@@ -1,8 +1,9 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-13 21:03 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.13-ioniq5n-v7.4"` (코드 커밋 `4880012`, SHA-256 `d99ba09c316aef727583efde41fc0ed9ba0d465ba4dc9d2abb072f43c095c0b1`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `172.30.1.43` 배포 완료)
-- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 제로트러스트 독립 감사 1차 즉시 `CONFIRM`** (Critical `0`건 / Major `0`건, SHA-256 일치, `HEAD == origin/carrot-wip == 960874fd` Tesla Gen2 `#620` 원복 확인, `--check` `100%` `already`/`ok`, `25/25` 추적 파일 일치, `prebuilt` 제거 확인, 19개 모듈 `LOAD_GLOBAL=0` / 1,041 symbols & PR #622 폐기 심볼 `0`, 14개 테스트 스위트 **`872/872` PASS**, `[L1]`/`[T2-v7.4]`/`[T4b-v7.4]`/`fc3d9d14` 적대적 시뮬레이션 전원 통과)
+- **최종 갱신일**: 2026-12-16 23:00 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.16-ioniq5n-rust-v1.1"` (`apply_rust_patch.py`, SHA-256 `7ad85b8988b9ed723e0b55d4a19751116225dfc1a331ab43eb456b5620d1924e`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.45.30` 배포·빌드 완료)
+- **기반 오픈파일럿 브랜치 전환**: `carrot-wip` (Python) → **`ajouatom/openpilot` `bin9208/carrot-rust-dev`** (`234468f26e44dfff164b49b88ff615f9fde618f1`, Rust 1.94 코어 데몬, `542` 기본 크레이트 + `v1.1` 증분 릴리즈 빌드 완료, `/data/params_backup_20261216_v74.tar.gz` `113,523 B` 백업 보관)
+- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 제로트러스트 재검증 `CONFIRM`** (Critical `0` / Major `0` / Minor `0`, 1차 감사 `v1.0`의 6 Major + 5 Minor 전항목 해결 및 회귀 0, SHA-256 일치, `--check` `0 ready / 96 already / 0 failed`, `34/34` 리버스 패치 HEAD 일치, `0 unsafe`, 7개 크레이트 단위 테스트 **`372/372` PASS**, 신규 ARM64 ELF 5종 및 `NEW_MSG_4DC` DBC·실차 `/data/params/d` 검증 완료)
 - **사용자 운영 선호**:
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
   - N16 v8 모델: 외장 장치(Jetson/eGPU) 전용이므로 패스 확정.
@@ -16,16 +17,27 @@
 | 항목 | 상세 정보 |
 | :--- | :--- |
 | **차량** | 2024 현대 아이오닉 5 N (`HYUNDAI_IONIQ_5_N`, ccNC CAN-FD, HDA II, `hyundai_m` 하네스) |
-| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`172.30.1.43:7000`** (이전 IP: `192.168.45.249`, `192.168.45.34`, `192.168.45.30`, `172.30.1.90`, `172.30.1.93`, `192.168.0.61` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
-| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 `carrot-wip`, 순정 최신 커밋 **`960874fd`** (로컬 리버트 커밋 `693fb448` 제거 → Tesla Gen2 `#620` 원복, 향후 `[git pull]` fast-forward 호환 보장) |
+| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.45.30:7000`** (복구 포트 `:6999`, 이전 IP: `192.168.45.105`, `172.30.1.43`, `192.168.45.249`, `192.168.45.34`, `172.30.1.90` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
+| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`bin9208/carrot-rust-dev`**, 순정 커밋 **`234468f2`** (전 핵심 데몬 100% Rust 1.94, `#![forbid(unsafe_code)]`, `rust/tools/device_build.sh`로 기기 내 오프라인 컴파일) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
-| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (`apply_patch.py`, `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
-| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**25개** 파일 수정 + `web/js/patch_pull.js`, `--revert` 시 `REVERT_EXTRA_REL_FILES` 3개 포함 총 28파일 정리) |
+| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_rust_patch.py`** [현행 Rust용], `apply_patch.py` [레거시 Python용], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
+| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**34개** 파일 수정, `96 ops`, `--revert` 및 `rust/bin/radarcan-dbc/hyundai_canfd_generated.dbc` 자동 동기화 지원) |
 | **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → v7.4`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.1`)
+
+### `rust-v1.0 → rust-v1.1` (2026-12-16 — `bin9208/carrot-rust-dev` `234468f2` 전환 + 아이오닉 5 N 핵심 기능 전체 Rust 이식 + Carbon `high` 2차 `CONFIRM`)
+- **아키텍처 전환 (`carrot-wip` Python → `bin9208/carrot-rust-dev` Rust 1.94)**:
+  - 기존 Python `v7.4` 패치 클린 롤백 및 `/data/params/d` 전체 백업(`/data/params_backup_20261216_v74.tar.gz`, 321파일 CRC 검증) 후 `bin9208/carrot-rust-dev` (`234468f2`) 전환 및 542개 크레이트 기기 내 오프라인 빌드 완료.
+  - 업스트림 Rust 내장 기능(`TurnPulse`, `60°/80°` `turn_done`, 코너 Apex-Unwind `45°/80%`, `hold_gas_floor_to_turn`, `AutoCurveSpeedTurnLowerLimit`, 1회=1차로 LC, 0.5초 분기 취소 홀드)은 그대로 활용하고, 아이오닉 5 N 고유 핵심 5대 기능군을 안전 Rust(`0 unsafe`)로 이식(`apply_rust_patch.py`, 34파일 96 ops):
+    1. **DBC + `car.capnp` + `crates/card`**: `NEW_MSG_4DC` (`BO_ 1244`, `radarcan-dbc` 자동 동기화 포함), `CarState @133..@138`, `ccnc_display.rs` `HYUNDAI_IONIQ_5_N` 점선/HDP 아이콘, `0x4B9` 전 차종 all-FF 패딩 무시 + `0x4B4` `600 s` 희소 경로 생존 + FOW/제한속도, `0x4BF` 멀티프레임 `all_values` 배치 전수 소비 + 시내 90° 턴(`1/2`, `-35 m` 유지, 회전교차로 `FOW==4` 제외) + 고속/간선 NOO 분기(`3/4`), `0x4DC` 램프 곡률 `noo_exit_armed` 승격(깜박이 소등 후에도 유지), `set_navi_motorway(link_class == 1)`, 대칭 좌/우 `tbt_left_rear_blocked` & `kick.rs` TBT 허가.
+    2. **`crates/carrot-man`**: 외부 내비/Waze/Mapbox 미연결 시 순정 CAN `vehicleNaviTurn*` 주입, 고속도로 `2,000 m`(램프 `1,000 m`) 조기 분기 LC & NOO 진입 속도 제한(`PatchCanNooForkMaxSpeed=90`, 운전자 분기 취소 시 해제), 외측 차로 확인 기반 `85~110 m` 조기 턴 깜박이(`115 m` 브레이킹 히스테리시스 + `>50 m` 점선 포켓 `0.30 s` 디바운스 연속 언래치 + `modelV2` 인접차로 비어있음 검증), `&openpilot_params::Params` 기반 설정 읽기.
+    3. **`crates/blink` + `crates/drivingd` + `crates/desire`**: 대칭 좌/우 5-Gate TBT 자동 차선변경(광폭 차선 `outer_prob > 0.25 || edge_gap >= 3.2 m`, `blindspot` 이중 방어, `<10 km/h` 정차 배너 억제, `LinkClass 1/2` 고속/램프 거리 자동 연동, `LowSpeedOwnership` 좌/우 비트 격리), `tbt_lane_side` (`1/2`) 전파 및 `DesireHelper` `tbt_lane_input → Maneuver::LaneChange` 클램프(수동 턴 오분류 원천 차단).
+    4. **`crates/ui-core` + `crates/ui-application`**: `"TBT 차선"` 및 동적 `"좌측/우측 BSD 감지"` 양쪽 크레이트 동시 적용 + Comma 4 `mici` HUD `(x+96, y+66, 254, 15)` 인디케이터 배너 호출 + `mici` 레인모드(시안-블루) vs 레인리스(네온-그린) 주행 경로 그라데이션 & `"레인모드"/"레인리스"` 배지.
+- **실차 파라미터 정합 (`192.168.45.30`)**: `AutoCurveSpeedTurnLowerLimit=17` 활성화 + 기존 튜닝값(`CustomSteerMax=384`, `LateralTorqueCustom=0`, `LatSmoothSec=13`, `SteerActuatorDelay=0`, `LatMpcJerkCost=4`, `LatMpcAccelCost=120`, `UseLaneLineSpeed=30`, `UseLaneLineCurveSpeed=45`, `SignalAssistMode=1`, `StopDistanceCarrot=400`, `AutoTurnControlSpeedTurn=17`, `AutoTurnControlTurnEnd=4`, `LeadAccelResponse=2`, `LaneChangeDelay=4`, `AutoNaviSpeedDecelRate=80`, `PatchCanNooForkMaxSpeed=90` 등) 100% 보존.
+- **단위 테스트 & 최종 감사**: 7개 크레이트 **`372/372` PASS (`RC=0`)** + 6개 Major 커버 신규 테스트 통과, Gemini 4 Carbon (`high`) 1차 `REJECT`(6 Major / 5 Minor) → `v1.1` 전항목 수정·재빌드 후 2차 **`CONFIRM` (0 Critical / 0 Major / 0 Minor)**.
 
 ### `v7.4` (`4880012`, 2026-12-13 — 순정 `carrot-wip` `960874fd` 리베이스(Tesla `#620` 원복) + 12/11 189세그먼트 `117.61 km` 고속도로 차선변경 데드락·회전 진입 개선 + Carbon `high` 1차 `CONFIRM`)
 - **타 차종 원복 & 최신 당근파일럿(`dfcb8ec0..960874fd`, 8커밋) 반영**:
@@ -180,10 +192,10 @@
 
 ---
 
-## 5. 다음 주행 테스트 체크리스트 (`v7.4` + `960874fd` 실차 검증용)
+## 5. 다음 주행 테스트 체크리스트 (`bin9208/carrot-rust-dev` `234468f2` + `rust-v1.1` 실차 검증용)
 
-1. **주행 전 Comma 4 1회 재부팅 필수**: `/data/openpilot/prebuilt` 마커가 제거된 상태이므로 재부팅 시 `launch_chffrplus.sh`가 C++ `params_keys.h`(PR #622 반영), `car.capnp`, `log.capnp`를 자동 재빌드하고 최신 `960874fd + v7.4`로 기동함.
-2. **고속도로 IC/JC `2,000 m` 자동 차선변경 (`[L1]` `naviMotorway` 검증)**: `0x4A3 LinkClass=1` 고속도로 진입 시 `2,000 m` 이내에서 "우측 차선이 안전한지 확인하세요" 43초 데드락 없이 SPAS 깜박이 자동 점등(`1.0 s` 예고) 후 매끄럽게 차선변경되는지 확인.
-3. **대형 교차로 90° 회전 진입 & `<=50 m` 안정성 (`[T2-v7.4]`)**: 4~6차로 대형 교차로(`td=40~43 m`)에서 늦지 않게 자연 진입하며, `45 m` 교차로 입구 점선에서 `turn → atc` 역전환이 사라졌는지 확인.
-4. **저속(`<30 km/h`) 수동 깜박이 급회전 (`[T4b-v7.4]`)**: 골목/교차로 저속(`10~25 km/h`) 수동 깜박이 급회전 시 역방향 조향 저항 없이 부드럽게 `turn`으로 전환되는지 확인.
-5. **차선 유지 모드(`UseLaneLineSpeed`) 및 차간 단계(`LongitudinalPersonality`) 선택 확인**: 현재 실차 `UseLaneLineSpeed=100`(100 km/h 미만 레인리스, 117.61 km 중 레인모드 `10.7%`), `LongitudinalPersonality=0`(`G1`, 12/11 주행 중 변경) 상태이므로, 저속 레인모드 활용 또는 부드러운 감속(`G2`)을 원하면 설정에서 각각 `60`(또는 `0` 유지) / `1`로 조정.
+1. **초기 부팅 & Rust 데몬 기동 확인**: 재부팅 후 `openpilot-launch`가 `rust/bin/` 신규 바이너리(`card`, `carrot-man`, `driving-modeld`, `ui`, `cluster`, `carrot-server`)로 정상 부팅되고 `commIssue`가 0인지 확인.
+2. **순정 CAN ADASIS v2 시내 90° 회전 & 회전교차로**: `85~110 m` 외측 차로 조기 턴 깜박이(중간 차로 실선 오작동 없음), `>50 m` 전용 회전 포켓 점선 진입 시 `atc` 자동 전환, 회전교차로(`FOW=4`) 오턴 없음, 교차로 `17 km/h` 감속 및 탈출 재가속 확인.
+3. **고속도로 IC/JC `2,000 m` (램프 `1,000 m`) Pure-CAN NOO**: `LinkClass=1/2`에서 데드락 없이 SPAS 자동 깜박이·차선변경 진입, 깜박이 소등 후에도 `0x4DC` 램프 곡률 감속 및 `PatchCanNooForkMaxSpeed=90` 속도 제한 정상 작동(운전자 분기 취소 시 감속 해제) 확인.
+4. **대칭 좌/우 5-Gate TBT & `mici` HUD**: 좌/우회전 TBT 모두 자동 차선변경 및 `"좌/우 · TBT 차선 · 준비 / 좌측·우측 BSD 감지"` 문구 정상 표기, `mici` 화면의 레인모드(시안-블루) vs 레인리스(네온-그린) 경로 색상 및 배지 확인.
+5. **ccNC 계기판 & 조향/감속 체감**: 아이오닉 5 N ccNC 계기판 점선 차선(`8/10`)·HDP 아이콘 정상 표시, 기존 튜닝(`CustomSteerMax=384`, `StopDistanceCarrot=400`, `UseLaneLineSpeed=30`, `AutoCurveSpeedTurnLowerLimit=17`) 체감 확인. *(참고: 현재 `LongitudinalPersonality=0(G1)` 상태 — 감속이 날카로우면 `1(G2)`로 조정 가능)*
