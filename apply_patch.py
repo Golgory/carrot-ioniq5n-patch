@@ -306,12 +306,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import py_compile
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.18-ioniq5n-v7.5"
+PATCH_VERSION = "2026.12.18-ioniq5n-v7.6"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -347,6 +349,7 @@ PATCHED_REL_FILES = [
     "openpilot/selfdrive/controls/controlsd.py",
     "openpilot/selfdrive/ui/mici/onroad/hud_renderer.py",
     "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",
+    "launch_chffrplus.sh",
 ]
 
 # ---------------------------------------------------------------------------
@@ -3410,6 +3413,13 @@ DISPATCHER_LOCK_NEW = '  return (action.startswith("git_") and action != "git_lo
 
 DISPATCHER_AFTER_GITPULL_ANCHOR = '      result = jobs.result_from_log(job, rc, update_summary=update_summary, summary_key="git_result_pull_done") if update_summary else jobs.result_from_log(job, rc)\n      jobs.finish(job, ok=rc == 0, result=result)\n      return'
 DISPATCHER_AFTER_GITPULL_NEW = '''      result = jobs.result_from_log(job, rc, update_summary=update_summary, summary_key="git_result_pull_done") if update_summary else jobs.result_from_log(job, rc)
+      if rc == 0:  # [IONIQ5N_V76_FB_CLEAR]
+        for _fb_st in ("/data/scons_cache/.ioniq5n_fastboot_build_stamp", "/tmp/scons_cache/.ioniq5n_fastboot_build_stamp"):
+          try:
+            if os.path.exists(_fb_st):
+              os.remove(_fb_st)
+          except OSError:
+            pass
       if rc == 0 and os.path.exists("/data/carrot_patch/apply_patch.py"):  # [IONIQ5N_CAN_ATC_NOO_PATCH]
         jobs.append(job, "\\n$ re-applying Ioniq5N patch after git pull...\\n")
         rc_chk = await jobs.stream_exec(job, ["python3", "/data/carrot_patch/apply_patch.py", "--repo", repo_dir, "--check"], cwd=repo_dir, timeout=45)
@@ -3622,6 +3632,212 @@ CONTROLSD_SR_NEW = """    try:  # [IONIQ5N_V47_CONTROLSD_SR]
                                            float(getattr(CS, "vEgo", 0.0)))"""
 
 
+# ---------------------------------------------------------------------------
+# 19. launch_chffrplus.sh (v7.6 Hash-Guarded Fast-Boot Optimization)
+# ---------------------------------------------------------------------------
+LAUNCH_PYDEPS_START_OLD = """function bootstrap_runtime_dependencies {
+  if ! ensure_python_package serial pyserial 1 || \\"""
+LAUNCH_PYDEPS_START_NEW = """function bootstrap_runtime_dependencies {
+  # [IONIQ5N_V76_FASTBOOT_PYDEPS] Hash-guarded wheel stamp cache (skips 17x serial python3 checks when unchanged)
+  local _fb_pydeps_stamp="$PYDEPS/.ioniq5n_pydeps_stamp"
+  local _fb_pydeps_key
+  _fb_pydeps_key="$( {
+    cat /VERSION 2>/dev/null || true
+    python3 -V 2>&1 || true
+    sha256sum "$DIR/launch_chffrplus.sh" 2>/dev/null || true
+    ls -1 "$DIR/third_party/wheels" 2>/dev/null || true
+  } | sha256sum | awk '{print $1}' )"
+  if [ -n "$_fb_pydeps_key" ] && [ -d "$PYDEPS" ] && [ -f "$_fb_pydeps_stamp" ] \\
+     && [ "$(cat "$_fb_pydeps_stamp" 2>/dev/null || true)" = "$_fb_pydeps_key" ] \\
+     && [ -n "$(find "$PYDEPS" -maxdepth 1 -mindepth 1 ! -name '.*' -print -quit 2>/dev/null)" ]; then
+    echo "Runtime dependencies cached (fast-boot)."
+    return 0
+  fi
+
+  if ! ensure_python_package serial pyserial 1 || \\"""
+
+LAUNCH_PYDEPS_END_OLD = """  ensure_python_package shapely shapely 0
+}"""
+LAUNCH_PYDEPS_END_NEW = """  ensure_python_package shapely shapely 0
+  # [IONIQ5N_V76_FASTBOOT_PYDEPS_WRITE]
+  if [ -n "$_fb_pydeps_key" ] && [ -d "$PYDEPS" ]; then
+    printf '%s\\n' "$_fb_pydeps_key" > "$_fb_pydeps_stamp.tmp" && mv -f "$_fb_pydeps_stamp.tmp" "$_fb_pydeps_stamp"
+  fi
+}"""
+
+LAUNCH_NATIVE_OLD = """function invalidate_native_build_if_needed {
+  local missing=0
+  local path
+
+  for path in "$DIR/openpilot/system/loggerd/loggerd" "$DIR/openpilot/system/loggerd/encoderd" "$DIR/openpilot/system/camerad/camerad"; do
+    if [ ! -x "$path" ]; then
+      echo "Missing native binary: $path"
+      missing=1
+    fi
+  done
+
+  if [ "$missing" = "1" ]; then
+    FORCE_REBUILD=1
+  fi
+
+  # A prebuilt checkout can retain params_pyx.so from before new keys were
+  # added. Check the loaded registry, not just the presence of native binaries.
+  if ! python3 "$DIR/openpilot/system/manager/params_check.py"; then
+    FORCE_REBUILD=1
+  fi
+}"""
+LAUNCH_NATIVE_NEW = """function _ioniq5n_fastboot_build_key {  # [IONIQ5N_V76_FASTBOOT_NATIVE]
+  local _f
+  {
+    cat /VERSION 2>/dev/null || true
+    git -C "$DIR" --no-optional-locks rev-parse HEAD 2>/dev/null || true
+    sha256sum \\
+      "$DIR/SConstruct" \\
+      "$DIR/openpilot/common/params_keys.h" \\
+      "$DIR/openpilot/common/params_pyx.so" \\
+      "$DIR/opendbc_repo/opendbc/car/car.capnp" \\
+      "$DIR/openpilot/cereal/log.capnp" \\
+      "$DIR/openpilot/cereal/custom.capnp" \\
+      "$DIR/openpilot/cereal/deprecated.capnp" \\
+      "$DIR/opendbc_repo/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc" \\
+      "$DIR/opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc" \\
+      /data/carrot_patch/apply_patch.py 2>/dev/null || true
+    while IFS= read -r _f; do
+      case "$_f" in
+        *.c|*.cc|*.cpp|*.h|*.hpp|*.pyx|*.pxd|*.capnp|*.dbc|*SConstruct|*SConscript)
+          sha256sum "$DIR/$_f" 2>/dev/null || true
+          ;;
+      esac
+    done < <(git -C "$DIR" --no-optional-locks diff --name-only 2>/dev/null || true)
+  } | sha256sum | awk '{print $1}'
+}
+
+function invalidate_native_build_if_needed {
+  local missing=0
+  local path
+
+  for path in "$DIR/openpilot/system/loggerd/loggerd" "$DIR/openpilot/system/loggerd/encoderd" "$DIR/openpilot/system/camerad/camerad" "$DIR/openpilot/selfdrive/pandad/pandad"; do
+    if [ ! -x "$path" ]; then
+      echo "Missing native binary: $path"
+      missing=1
+    fi
+  done
+  if [ ! -f "$DIR/openpilot/common/params_pyx.so" ]; then
+    echo "Missing native module: $DIR/openpilot/common/params_pyx.so"
+    missing=1
+  fi
+
+  if [ "$missing" = "1" ]; then
+    FORCE_REBUILD=1
+    _FB_BUILD_VALID=0
+  fi
+
+  # Skip redundant params_check.py only when the post-build fast-boot stamp matches
+  # the exact current params_keys.h + params_pyx.so + HEAD + native-file hashes.
+  if [ "${_FB_BUILD_VALID:-0}" != "1" ]; then
+    if ! python3 "$DIR/openpilot/system/manager/params_check.py"; then
+      FORCE_REBUILD=1
+    fi
+  fi
+}"""
+
+LAUNCH_BUILD_OLD = """  FORCE_REBUILD=0
+  # A reset before the Params build must still force the full build below.
+  [ "$BUILD_STATE_RESET" = "1" ] && FORCE_REBUILD=1
+  # Freeze both model choices before preparing either backend.
+  flock /tmp/big_model_selection.lock python3 -m openpilot.common.big_model_catalog || exit 1
+  prepare_big_model_if_needed
+  invalidate_modeld_build_if_needed
+  invalidate_native_build_if_needed
+
+
+  rm -f openpilot/selfdrive/pandad/*.so
+  # write tmux scrollback to a file
+  tmux capture-pane -pq -S-1500 > /tmp/launch_log
+
+  # start manager
+  cd openpilot/system/manager
+  if [ "$FORCE_REBUILD" = "1" ] || [ ! -f $DIR/prebuilt ]; then
+    # C4: missing binaries or a reset can force a real build even with unchanged inputs.
+    if [ "$FORCE_REBUILD" = "1" ] && [ ! -f "$BUILD_MARKER" ]; then
+      arm_build_marker
+    fi
+    if ! run_startup_command ./build.py; then
+      echo "openpilot build failed, not starting manager."
+      show_startup_failure "openpilot build failed"
+    fi
+    if [ "$FORCE_REBUILD" = "1" ]; then
+      mkdir -p "$DIR/openpilot/selfdrive/modeld/models"
+      echo -n "$MODEL_BUILD_STAMP_VALUE" > "$DIR/openpilot/selfdrive/modeld/models/.build_stamp"
+      if [ -n "$BIG_MODEL_SHA" ] && big_model_artifact_ready; then
+        echo -n "$BIG_MODEL_SHA" > "$DIR/openpilot/selfdrive/modeld/models/.big_model_build_stamp"
+      fi
+    fi
+  fi
+  finish_build_marker
+  # Never start driving services if a rebuild left the Params registry stale.
+  if ! run_startup_command python3 "$DIR/openpilot/system/manager/params_check.py"; then
+    echo "Native Params still do not match this checkout; not starting manager."
+    show_startup_failure "Native Params do not match this checkout"
+  fi"""
+LAUNCH_BUILD_NEW = """  FORCE_REBUILD=0
+  # A reset before the Params build must still force the full build below.
+  [ "$BUILD_STATE_RESET" = "1" ] && FORCE_REBUILD=1
+  # Freeze both model choices before preparing either backend.
+  flock /tmp/big_model_selection.lock python3 -m openpilot.common.big_model_catalog || exit 1
+  prepare_big_model_if_needed
+  invalidate_modeld_build_if_needed
+
+  # [IONIQ5N_V76_FASTBOOT_BUILD] Verify build-input stamp in $SCONS_CACHE (keeps is_prebuilt() untouched)
+  _FB_BUILD_STAMP="$SCONS_CACHE/.ioniq5n_fastboot_build_stamp"
+  _FB_BUILD_KEY="$(_ioniq5n_fastboot_build_key)"
+  _FB_BUILD_VALID=0
+  if [ "$FORCE_REBUILD" = "0" ] && [ -n "$_FB_BUILD_KEY" ] && [ -f "$_FB_BUILD_STAMP" ] \\
+     && [ "$(cat "$_FB_BUILD_STAMP" 2>/dev/null || true)" = "$_FB_BUILD_KEY" ]; then
+    _FB_BUILD_VALID=1
+  fi
+  invalidate_native_build_if_needed
+
+
+  rm -f openpilot/selfdrive/pandad/*.so
+  # write tmux scrollback to a file
+  tmux capture-pane -pq -S-1500 > /tmp/launch_log
+
+  # start manager
+  cd openpilot/system/manager
+  if [ "$FORCE_REBUILD" = "1" ] || { [ ! -f "$DIR/prebuilt" ] && [ "$_FB_BUILD_VALID" != "1" ]; }; then
+    # C4: missing binaries or a reset can force a real build even with unchanged inputs.
+    if [ "$FORCE_REBUILD" = "1" ] && [ ! -f "$BUILD_MARKER" ]; then
+      arm_build_marker
+    fi
+    if ! run_startup_command ./build.py; then
+      echo "openpilot build failed, not starting manager."
+      show_startup_failure "openpilot build failed"
+    fi
+    if [ "$FORCE_REBUILD" = "1" ]; then
+      mkdir -p "$DIR/openpilot/selfdrive/modeld/models"
+      echo -n "$MODEL_BUILD_STAMP_VALUE" > "$DIR/openpilot/selfdrive/modeld/models/.build_stamp"
+      if [ -n "$BIG_MODEL_SHA" ] && big_model_artifact_ready; then
+        echo -n "$BIG_MODEL_SHA" > "$DIR/openpilot/selfdrive/modeld/models/.big_model_build_stamp"
+      fi
+    fi
+  else
+    echo "Build artifacts cached (fast-boot)."
+  fi
+  finish_build_marker
+  # Never start driving services if a rebuild left the Params registry stale.
+  if [ "$_FB_BUILD_VALID" != "1" ]; then
+    if ! run_startup_command python3 "$DIR/openpilot/system/manager/params_check.py"; then
+      echo "Native Params still do not match this checkout; not starting manager."
+      show_startup_failure "Native Params do not match this checkout"
+    fi
+    _FB_BUILD_KEY="$(_ioniq5n_fastboot_build_key)"
+    if [ -n "$_FB_BUILD_KEY" ] && [ -d "$SCONS_CACHE" ]; then
+      printf '%s\\n' "$_FB_BUILD_KEY" > "$_FB_BUILD_STAMP.tmp" && mv -f "$_FB_BUILD_STAMP.tmp" "$_FB_BUILD_STAMP"
+    fi
+  fi"""
+
+
 def patch_car_capnp(text: str) -> tuple[str, str]:
     if "vehicleNaviLinkClass @151" in text:
         return text, "already"
@@ -3725,6 +3941,8 @@ def patch_file(path: Path, ops, check_only: bool) -> list[tuple[str, str]]:
             py_compile.compile(str(path), doraise=True)
         elif path.suffix == ".json":
             json.loads(cur)
+        elif path.suffix == ".sh" and os.name != "nt" and shutil.which("bash"):
+            subprocess.run(["bash", "-n", str(path)], check=True)
     return statuses
 
 
@@ -3739,7 +3957,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             repo / "openpilot/selfdrive/carrot/server/features/tools/dispatcher.py",
             [
                 ("dispatcher:repo_lock", lambda t: replace_once(t, DISPATCHER_LOCK_OLD, DISPATCHER_LOCK_NEW, "[IONIQ5N_REPO_LOCK]")),
-                ("dispatcher:patch_git_pull", lambda t: replace_once(t, DISPATCHER_AFTER_GITPULL_ANCHOR, DISPATCHER_AFTER_GITPULL_NEW, 'action == "patch_git_pull"')),
+                ("dispatcher:patch_git_pull", lambda t: replace_once(t, DISPATCHER_AFTER_GITPULL_ANCHOR, DISPATCHER_AFTER_GITPULL_NEW, "[IONIQ5N_V76_FB_CLEAR]")),
             ],
         ),
         (
@@ -3922,6 +4140,15 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("mici_hud:ind_rect_clean", lambda t: replace_once(t, MHUD_IND_RECT_OLD, MHUD_IND_RECT_NEW, "[IONIQ5N_V50_MICI_IND_RECT]")),
                 ],
             ),
+            (
+                repo / "launch_chffrplus.sh",
+                [
+                    ("launch:fastboot_pydeps_chk", lambda t: replace_once(t, LAUNCH_PYDEPS_START_OLD, LAUNCH_PYDEPS_START_NEW, "[IONIQ5N_V76_FASTBOOT_PYDEPS]")),
+                    ("launch:fastboot_pydeps_wrt", lambda t: replace_once(t, LAUNCH_PYDEPS_END_OLD, LAUNCH_PYDEPS_END_NEW, "[IONIQ5N_V76_FASTBOOT_PYDEPS_WRITE]")),
+                    ("launch:fastboot_native_chk", lambda t: replace_once(t, LAUNCH_NATIVE_OLD, LAUNCH_NATIVE_NEW, "[IONIQ5N_V76_FASTBOOT_NATIVE]")),
+                    ("launch:fastboot_build_skip", lambda t: replace_once(t, LAUNCH_BUILD_OLD, LAUNCH_BUILD_NEW, "[IONIQ5N_V76_FASTBOOT_BUILD]")),
+                ],
+            ),
         ])
 
     for fpath, _ in plan:
@@ -3930,11 +4157,14 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             return 2
 
     backups = {}
+    any_applied = False
     try:
         for fpath, ops in plan:
             backups[fpath] = fpath.read_text(encoding="utf-8")
             sts = patch_file(fpath, ops, check_only=check_only)
             for name, st in sts:
+                if st == "applied":
+                    any_applied = True
                 print(f"  [{'CHECK' if check_only else 'APPLY'}] {name:30s} -> {st}")
         js_path = repo / "openpilot/selfdrive/carrot/web/js/patch_pull.js"
         if not check_only:
@@ -3945,6 +4175,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 if prebuilt.exists():
                     prebuilt.unlink()
                     print("  [APPLY] removed prebuilt marker (triggers C++ scons rebuild on next boot)")
+                if any_applied:
+                    for fb_st in (Path("/data/scons_cache/.ioniq5n_fastboot_build_stamp"), Path("/tmp/scons_cache/.ioniq5n_fastboot_build_stamp")):
+                        if fb_st.exists():
+                            fb_st.unlink()
+                            print(f"  [APPLY] cleared fast-boot stamp: {fb_st}")
         print(f"  [{'CHECK' if check_only else 'APPLY'}] {'web:js/patch_pull.js':30s} -> {'ok' if check_only else 'written'}")
     except Exception as e:
         print(f"ERROR: Patch failed ({e}). Rolling back...")
@@ -3974,6 +4209,9 @@ def main() -> int:
         js_p = repo / "openpilot/selfdrive/carrot/web/js/patch_pull.js"
         if js_p.exists():
             js_p.unlink()
+        for fb_st in (Path("/data/scons_cache/.ioniq5n_fastboot_build_stamp"), Path("/tmp/scons_cache/.ioniq5n_fastboot_build_stamp")):
+            if fb_st.exists():
+                fb_st.unlink()
         print(f"Reverted {len(existing)} patched files cleanly.")
         return 0
     return apply_all(repo, ui_only=args.ui_only, check_only=args.check)
