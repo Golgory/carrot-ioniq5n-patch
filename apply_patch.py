@@ -311,7 +311,7 @@ import re
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.13-ioniq5n-v7.4"
+PATCH_VERSION = "2026.12.18-ioniq5n-v7.5"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -350,20 +350,8 @@ PATCHED_REL_FILES = [
 ]
 
 # ---------------------------------------------------------------------------
-# 1. DBC additions: 0x4C1 (1217) & 0x4DC (1244)
+# 1. DBC addition: 0x4DC (1244) — 0x4C1 dropped in v7.5 (0 consumers across 245 km)
 # ---------------------------------------------------------------------------
-DBC_4C1_BLOCK = """
-BO_ 1217 NEW_MSG_4C1: 8 XXX
- SG_ BYTE_1 : 7|8@0+ (1,0) [0|255] "" XXX
- SG_ BYTE_2 : 15|8@0+ (1,0) [0|255] "" XXX
- SG_ BYTE_3 : 23|8@0+ (1,0) [0|255] "" XXX
- SG_ BYTE_4 : 31|8@0+ (1,0) [0|255] "" XXX
- SG_ BYTE_5 : 39|8@0+ (1,0) [0|255] "" XXX
- SG_ BYTE_6 : 47|8@0+ (1,0) [0|255] "" XXX
- SG_ BYTE_7 : 55|8@0+ (1,0) [0|255] "" XXX
- SG_ BYTE_8 : 63|8@0+ (1,0) [0|255] "" XXX
-"""
-
 DBC_4DC_BLOCK = """
 BO_ 1244 NEW_MSG_4DC: 8 XXX
  SG_ PROSHORT_OFFSET : 0|13@1+ (1,0) [0|8191] "m" XXX
@@ -377,21 +365,22 @@ BO_ 1244 NEW_MSG_4DC: 8 XXX
 """
 
 # ---------------------------------------------------------------------------
-# 2. car.capnp additions (@142..@145) with collision guard (coexists with upstream @133..@141)
+# 2. car.capnp additions (@148..@151) with collision guard (coexists with upstream @133..@147)
 # ---------------------------------------------------------------------------
-CAPNP_ANCHOR = "  vehicleNaviTurnSource @141 :UInt8; # 0 unavailable/older producer, 1 explicit TBT, 2 ADASIS receiver (including inactive)"
-CAPNP_ADDITION = """  vehicleNaviTurnNextLanes @142 :UInt8; # [IONIQ5N_V70] lane count of target road from 0x4BF/0x4B9
-  vehicleNaviSegmentSpeedLimit @143 :Float32; # segment speed limit from 0x4B9 byte3 upper 5 bits, kph
-  tbtLeftRearBlocked @144 :Bool; # [IONIQ5N_V4] Left OEM BSD + 0x162/0x1EA rear 15m block
-  vehicleNaviLinkClass @145 :UInt8; # [IONIQ5N_V4] Fresh HDA_INFO_4A3 LinkClass (1=highway, 2=IC, 3=JC, 5=arterial)"""
+CAPNP_ANCHOR = "  stockSccLeadFrozen @147 :Bool; # fresh SCC11 frames with implausibly frozen object data"
+CAPNP_ADDITION = """  vehicleNaviTurnNextLanes @148 :UInt8; # [IONIQ5N_V75] lane count of target road from 0x4BF/0x4B9
+  vehicleNaviSegmentSpeedLimit @149 :Float32; # segment speed limit from 0x4B9 byte3 upper 5 bits, kph
+  tbtLeftRearBlocked @150 :Bool; # [IONIQ5N_V4] Left OEM BSD + 0x162/0x1EA rear 15m block
+  vehicleNaviLinkClass @151 :UInt8; # [IONIQ5N_V4] Fresh HDA_INFO_4A3 LinkClass (1=highway, 2=IC, 3=JC, 5=arterial)"""
 
 # ---------------------------------------------------------------------------
-# 3. params_keys.h additions (19 live-tunable PatchCan* parameters + SteerRatioHighSpeedRate)
+# 3. params_keys.h additions (all 21 personal parameters)
 # ---------------------------------------------------------------------------
 PARAMS_KEYS_ANCHOR = '    {"VehicleNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},'
 PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanLeftAtcAutoLc", {PERSISTENT, BOOL, "1"}},
     {"PatchCanArterialForkAngle", {PERSISTENT, INT, "28"}},
+    {"PatchCanLowSpeedManualTurn", {PERSISTENT, BOOL, "1"}},
     {"PatchCanHighwayNooEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanHwExitLcDist", {PERSISTENT, INT, "2000"}},
     {"PatchCanRamp4dcEnable", {PERSISTENT, BOOL, "1"}},
@@ -405,13 +394,13 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanSideSafeGapSec", {PERSISTENT, INT, "9"}},
     {"PatchCanNonHighwayCurve", {PERSISTENT, BOOL, "0"}},
     {"PatchCanDistOffsetM", {PERSISTENT, INT, "0"}},
+    {"SteerRatioHighSpeedRate", {PERSISTENT, INT, "100"}},
     {"PatchCanClusterDashedLine", {PERSISTENT, BOOL, "1"}},
     {"PatchCanClusterRadarObjects", {PERSISTENT, INT, "1"}},
-    {"PatchCanCleanMiciHud", {PERSISTENT, BOOL, "1"}},
-    {"SteerRatioHighSpeedRate", {PERSISTENT, INT, "100"}},"""
+    {"PatchCanCleanMiciHud", {PERSISTENT, BOOL, "1"}},"""
 
 # ---------------------------------------------------------------------------
-# 4. carrot_settings.json: Category "패치(실험)" (PATCH_EXP) + 19 items (+ SteerRatioHighSpeedRate in STEER_FEEL)
+# 4. carrot_settings.json: Dedicated "패치(실험)" (PATCH_EXP) tab for ALL 21 personal controls
 # ---------------------------------------------------------------------------
 PATCH_MENU_CATEGORY = {
     "id": "PATCH_EXP",
@@ -427,13 +416,14 @@ PATCH_MENU_CATEGORY = {
             "groups": [
                 {
                     "id": "PATCH_CAN_ATC_CORE",
-                    "ko": "좌측 자동 차선변경 및 국도 분기",
-                    "en": "Left Auto-LC & Arterial Fork",
-                    "zh": "左侧自动变道与国道分流",
+                    "ko": "좌측 자동 차선변경·국도 분기·저속 수동 턴",
+                    "en": "Left Auto-LC, Arterial Fork & Low-Speed Turn",
+                    "zh": "左侧自动变道、国道分流与低速手动转向",
                     "params": [
                         "PatchCanAtcEnable",
                         "PatchCanLeftAtcAutoLc",
                         "PatchCanArterialForkAngle",
+                        "PatchCanLowSpeedManualTurn",
                     ],
                 }
             ],
@@ -495,6 +485,7 @@ PATCH_MENU_CATEGORY = {
                         "PatchCanSideSafeGapSec",
                         "PatchCanNonHighwayCurve",
                         "PatchCanDistOffsetM",
+                        "SteerRatioHighSpeedRate",
                         "PatchCanClusterDashedLine",
                         "PatchCanClusterRadarObjects",
                         "PatchCanCleanMiciHud",
@@ -510,7 +501,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanAtcEnable",
         "title": "순정 CAN NOO·분기 보강 브리지",
-        "descr": "업스트림 순정 내비 ATC(vNAVI 경로주행)가 다루는 시내 좌·우회전에 더해, 아이오닉 5 N 고속도로 IC/JC 분기(2km 차선변경)·국도 완만 분기·0x4DC 램프 곡률·세그먼트 제한속도를 보강합니다. 외부 내비가 연결되면 자동으로 외부 내비를 우선합니다.",
+        "descr": "업스트림 순정 내비 ATC(vNAVI 경로주행)에 더해 아이오닉 5 N 고속도로 IC/JC 분기(2km 차선변경)·국도 완만 분기·0x4DC 램프 곡률·세그먼트 제한속도 보강 (외부 내비 연결 시 외부 내비 자동 우선)",
         "etitle": "Stock CAN NOO & Fork Extension",
         "edescr": "Supplements upstream stock ADASIS city turns (VehicleNaviRouteDrive) with Ioniq 5 N highway IC/JC exits, gentle arterial forks, 0x4DC ramp curvature, and segment speed limit.",
         "ctitle": "原车CAN NOO与分流增强",
@@ -521,7 +512,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanLeftAtcAutoLc",
         "title": "좌회전·좌측 분기 자동 차선변경 및 깜박이",
-        "descr": "켜면 좌회전(xTurnInfo=1) 및 좌측 분기(xTurnInfo=3)에서도 우측과 동일한 5중 안전게이트(백색 점선 + 좌측 BSD + 0x162/0x1EA 좌후방 15m + 속도연동 좌전방 레이더 + 1.0초 깜박이 예고) 통과 시 자동 차선변경을 수행합니다.",
+        "descr": "좌회전(xTurnInfo=1) 및 좌측 분기(xTurnInfo=3)에서도 5중 안전게이트(백색 점선·좌측 BSD·0x162/0x1EA 좌후방 15m·속도연동 좌전방 레이더·1.0초 깜박이 예고) 통과 시 자동 차선변경 수행",
         "etitle": "Left Turn / Fork Auto Lane Change & Blinker",
         "edescr": "Enables symmetric 5-layer safety-gated auto lane change and SPAS blinker for left turns and left forks.",
         "ctitle": "左转/左侧分流自动变道与转向灯",
@@ -532,7 +523,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanArterialForkAngle",
         "title": "국도·간선 분기 판정 최소 각도(28°)",
-        "descr": "국도·간선도로(LinkClass=5)에서 Y자 갈림길을 분기(fork left/right)로 인식할 최소 각도입니다. (12/1~12/3 실주행 검증 28° 오탐 0건)",
+        "descr": "국도·간선도로(LinkClass=5)에서 Y자 갈림길을 분기(fork left/right)로 인식할 최소 각도 (실주행 검증 28° 오탐 0건)",
         "etitle": "Arterial Fork Min Angle (deg)",
         "edescr": "Minimum absolute angle on arterial roads (LinkClass=5) to trigger fork left/right.",
         "ctitle": "国道分流判定最小角度(°)",
@@ -541,9 +532,20 @@ PATCH_SETTING_PARAMS = [
     },
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanLowSpeedManualTurn",
+        "title": "저속 수동 깜박이 급회전 자동 승격 (<30km/h)",
+        "descr": "30km/h 미만 저속에서 운전자 수동 깜박이 + 핸들 45° 이상 조향 시 차선변경 대신 교차로 회전(turnLeft/turnRight)으로 세션 유지해 회전 중 풀림 방지",
+        "etitle": "Low-Speed Manual Sharp Turn Latch (<30 km/h)",
+        "edescr": "Promotes driver-blinker turns below 30 km/h with >=45 deg steering angle to latched Turn desire so sharp manual turns hold smoothly.",
+        "ctitle": "低速手动打灯急转自动保持(<30km/h)",
+        "cdescr": "30km/h以下手动打转向灯且方向盘转角>=45°时保持转向意图，防止弯中回正。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanHighwayNooEnable",
         "title": "고속도로 IC/JC 자동 분기 (NOO)",
-        "descr": "고속도로 본선(LinkClass=1) 주행 중 주경로(0x4BF 0xA9)가 JC/IC 램프(FOW=3,5,7)로 진입할 때만 분기(fork left/right)를 발동합니다. 직진 통과 IC는 자동 무시합니다.",
+        "descr": "고속도로 본선(LinkClass=1) 주행 중 주경로(0x4BF 0xA9)가 JC/IC 램프(FOW=3,5,7)로 진입할 때만 분기(fork left/right) 발동 (직진 통과 IC 자동 무시)",
         "etitle": "Highway IC/JC Auto Diverge (NOO)",
         "edescr": "Triggers fork left/right only when the active main path transitions into a highway JC/IC ramp.",
         "ctitle": "高速IC/JC自动分流(NOO)",
@@ -554,7 +556,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanHwExitLcDist",
         "title": "고속도로 분기 자동 차로변경 시작거리(2000m)",
-        "descr": "고속도로 본선(LinkClass=1)에서 IC/JC 분기까지 이 거리 이내로 진입하면 진출 방향 차로로 안전하게 미리 이동합니다. 감속은 기존처럼 600m 이내에서만 시작됩니다.",
+        "descr": "고속도로 본선(LinkClass=1)에서 IC/JC 분기까지 이 거리 이내 진입 시 진출 차로로 사전 이동 (감속은 600m 이내에서만 시작)",
         "etitle": "Highway Early Exit Lane-Change Distance (m)",
         "edescr": "Starts moving toward the exit lane on highways within this distance while keeping fork deceleration within 600 m.",
         "ctitle": "高速分流提前变道距离(m)",
@@ -565,7 +567,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanRamp4dcEnable",
         "title": "아이오닉 5 N 전용 램프 곡률(0x4DC) 사용",
-        "descr": "아이오닉 5 N 전용 고속도로 램프 곡률(0x4DC, path_index=9)을 활성화하여 급커브 IC/JC 진입 시 선제 감속합니다. (직진 통과 IC에서는 자동 차단)",
+        "descr": "아이오닉 5 N 전용 고속도로 램프 곡률(0x4DC, path_index=9) 활성화로 급커브 IC/JC 선제 감속 (직진 통과 IC 자동 차단)",
         "etitle": "Ioniq 5 N Dedicated Ramp Curvature (0x4DC)",
         "edescr": "Enables the Ioniq 5 N 0x4DC (path=9) highway ramp curvature parser for pre-emptive IC/JC slowdown.",
         "ctitle": "启用Ioniq 5 N专用匝道曲率(0x4DC)",
@@ -573,7 +575,7 @@ PATCH_SETTING_PARAMS = [
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
     },
     {
-        "group": "조향튜닝", "egroup": "LAT", "cgroup": "转向",
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "SteerRatioHighSpeedRate",
         "title": "고속 SR 배율(100)",
         "descr": "40km/h 이상부터 150km/h까지 선형적으로 SR 배율 적용\n(100: 변화 없음, 예: 120 → 95km/h 1.1배, 150km/h 1.2배)",
@@ -588,7 +590,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanNooForkMaxSpeed",
         "title": "고속도로 분기 진입 목표 상한속도(80km/h)",
-        "descr": "고속도로 IC/JC 분기 600m 이내 진입 시 ATC 목표속도에 적용하는 상한 속도입니다. HUD 제한속도(nRoadLimitSpeed)는 훼손하지 않습니다.",
+        "descr": "고속도로 IC/JC 분기 600m 이내 진입 시 ATC 목표속도 상한 (HUD 제한속도 nRoadLimitSpeed 미변경)",
         "etitle": "Highway Fork Entry Max Speed (km/h)",
         "edescr": "Upper ATC target speed cap within 600 m of a highway IC/JC fork without altering HUD speed limit.",
         "ctitle": "高速分流目标上限速度(km/h)",
@@ -599,7 +601,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanNooArmDist",
         "title": "고속도로 램프 커브 선제 감속 거리(600m)",
-        "descr": "고속도로 IC/JC 분기 지점으로부터 이 거리 이내에 진입하면 0x4DC 램프 커브 감속 및 분기 상한속도를 준비(Arm)합니다.",
+        "descr": "고속도로 IC/JC 분기 지점 기준 이 거리 이내 진입 시 0x4DC 램프 커브 감속 및 분기 상한속도 준비(Arm)",
         "etitle": "Highway Ramp Curve Arm Distance (m)",
         "edescr": "Distance ahead of a highway exit where 0x4DC ramp curvature slowdown and fork cap are armed.",
         "ctitle": "高速匝道弯道预备减速距离(m)",
@@ -610,7 +612,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanAutoOvertakeEnable",
         "title": "고속도로 안전 자동 추월 (5중 게이트)",
-        "descr": "고속도로 본선(LinkClass=1)에서 앞차가 설정 속도보다 느릴 때 좌측 백색 점선 + 좌BSD + 0x162/0x1EA 좌후방 15m + 좌전방 속도비례 여유 + SPAS 좌측 깜박이 1.5초 예고를 모두 통과해야 안전 추월합니다. 분기 2km 이내에서는 자동 금지됩니다. (CanfdBlinkerKick=1, AutoBlinkerControl=2 필요)",
+        "descr": "고속도로 본선(LinkClass=1) 저속 앞차 감지 시 5중 게이트(좌측 백색 점선·좌BSD·0x162/0x1EA 좌후방 15m·좌전방 속도비례 여유·SPAS 좌측 깜박이 1.5초 예고) 통과 시 안전 추월 및 분기 2km 이내 자동 금지 (CanfdBlinkerKick=1, AutoBlinkerControl=2 필요)",
         "etitle": "Highway Safe Auto Overtake (5-Gate)",
         "edescr": "Automatically overtakes slow lead vehicles on highways after passing 5 safety gates and 1.5s SPAS pre-signal. Vetoed within fork block distance.",
         "ctitle": "高速安全自动超车(5重门禁)",
@@ -621,7 +623,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanAutoOvertakeReturn",
         "title": "추월 완료 후 우측 차로 안전 자동 복귀",
-        "descr": "자동 추월로 느린 차를 완전히 추월한 뒤(최소 6초 경과), 우측 차로 백색 점선 + 우BSD + 우후방 15m + 우전방 속도비례 여유 + 우측 깜박이 1.5초 예고를 통과하면 원래 차로로 복귀합니다.",
+        "descr": "자동 추월 완료 후(최소 6초 경과) 우측 5중 안전게이트(백색 점선·우BSD·우후방 15m·우전방 속도비례 여유·우측 깜박이 1.5초 예고) 통과 시 원래 차로로 복귀",
         "etitle": "Auto Return to Right Lane After Overtake",
         "edescr": "Safely returns to the right lane after passing the overtaken vehicle once all right-side safety gates pass.",
         "ctitle": "超车完成后安全自动回右道",
@@ -632,7 +634,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanOvertakeMinSpeed",
         "title": "자동 추월 최소 주행 속도(70km/h)",
-        "descr": "현재 차량 속도가 이 값 이상일 때만 고속도로 자동 추월을 허용합니다. 정체 구간에서의 잦은 차선변경을 방지합니다.",
+        "descr": "현재 차량 속도가 이 값 이상일 때만 고속도로 자동 추월 허용 (정체 구간 잦은 차선변경 방지)",
         "etitle": "Auto Overtake Min Speed (km/h)",
         "edescr": "Minimum ego speed required to allow highway auto overtake.",
         "ctitle": "自动超车最低车速(km/h)",
@@ -643,7 +645,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanOvertakeSpeedDiff",
         "title": "자동 추월 발동 앞차 속도차(15km/h)",
-        "descr": "크루즈 설정 속도 대비 앞차가 이 값 이상 느린 상태가 4초 이상 지속될 때만 자동 추월을 검토합니다.",
+        "descr": "크루즈 설정 속도 대비 앞차가 이 값 이상 느린 상태가 4초 이상 지속될 때만 자동 추월 검토",
         "etitle": "Auto Overtake Trigger Speed Delta (km/h)",
         "edescr": "Minimum (vCruise - vLead) sustained for 4s before evaluating an overtake.",
         "ctitle": "自动超车触发速度差(km/h)",
@@ -654,7 +656,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanOvertakeBlockDist",
         "title": "분기 전 자동 추월 금지 거리(2000m)",
-        "descr": "고속도로 IC/JC 분기 또는 회전까지 남은 거리가 이 값 이하이면 자동 추월을 즉시 금지하고 진출 차로 이동만 우선 수행합니다.",
+        "descr": "고속도로 IC/JC 분기 또는 회전까지 남은 거리가 이 값 이하일 때 자동 추월 금지 및 진출 차로 이동 우선",
         "etitle": "Auto Overtake Veto Distance Before Fork (m)",
         "edescr": "Hard-blocks automatic overtake whenever an upcoming highway fork/turn is within this distance.",
         "ctitle": "分流前自动超车禁用距离(m)",
@@ -665,7 +667,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanSideSafeGapSec",
         "title": "자동 차선변경 측전방 안전 시간간격(0.9s)",
-        "descr": "ATC/NOO/자동추월 차선변경 시 옆 차로 전방 차량과 확보해야 하는 최소 안전거리 계수(x0.1초)입니다. 기본 9(0.9초) 기준 시속 60km/h에서 최소 15m, 100km/h에서 최소 25m 미만 차량이 있으면 진입을 차단합니다.",
+        "descr": "ATC/NOO/자동추월 차선변경 시 옆 차로 전방 차량과 확보할 최소 안전거리 계수(x0.1초, 기본 9=0.9초: 60km/h 최소 15m · 100km/h 최소 25m 미만 차단)",
         "etitle": "Auto Lane-Change Side Front Gap (x0.1s)",
         "edescr": "Speed-scaled side front clearance (x0.1s, min 12m) required before any automatic lane change.",
         "ctitle": "自动变道侧前方安全时距(x0.1s)",
@@ -676,7 +678,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanNonHighwayCurve",
         "title": "국도·간선도로(LC5) 순정 커브 감속 허용",
-        "descr": "기본 OFF(0)는 고속도로·IC(LinkClass 1,2)에서만 순정 커브 감속을 작동합니다. 켜면(1) 국도·간선(LinkClass=5)의 55km/h 이하 급커브에서만 제한적으로 동작하며 완만한 직선 오감속은 차단합니다.",
+        "descr": "기본 OFF(0)는 고속도로·IC(LinkClass 1,2)에서만 순정 커브 감속 작동, ON(1) 시 국도·간선(LinkClass=5) 55km/h 이하 급커브만 제한 허용",
         "etitle": "Allow Stock Curve Control on Arterial Sharp Curves (LC5)",
         "edescr": "Default OFF matches highway/IC only; when enabled, limits LinkClass=5 curves to <=55 km/h to avoid arterial phantom braking.",
         "ctitle": "允许国道急弯(LC5<=55km/h)原车减速",
@@ -687,7 +689,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanDistOffsetM",
         "title": "순정 CAN 회전 지점 거리 보정(0m)",
-        "descr": "2km 전방에서 수신된 0x4BF 오프셋의 적분 오차를 미세 보정합니다. 양수(+)면 더 일찍, 음수(-)면 더 늦게 감속·회전을 시작합니다.",
+        "descr": "2km 전방 수신 0x4BF 오프셋 적분 오차 미세 보정 (양수(+) 조기 시작, 음수(-) 지연 시작)",
         "etitle": "Stock CAN Turn Distance Trim (m)",
         "edescr": "Fine-tunes the 0x4BF turn distance countdown. Positive triggers earlier; negative triggers closer.",
         "ctitle": "原车CAN转向距离微调(m)",
@@ -698,7 +700,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanClusterDashedLine",
         "title": "클러스터·HUD 차선 종류(점선·실선) 구분 표시",
-        "descr": "아이오닉 5 N 순정 클러스터 및 HUD(CcncClusterDisplay=1)에 백색·초록 점선(8/10), 백색 실선(2), 황색선·후측방 경고 주황 실선(4)을 구분해 표시합니다.",
+        "descr": "아이오닉 5 N 순정 클러스터 및 HUD(CcncClusterDisplay=1)에 백색·초록 점선(8/10), 백색 실선(2), 황색선·후측방 경고 주황 실선(4) 구분 표시",
         "etitle": "Cluster & HUD Lane-Line Type Display",
         "edescr": "Shows green/white dashed (10/8), white solid (2), and yellow/BSD orange (4) lanes on Ioniq 5 N ccNC cluster & HUD.",
         "ctitle": "仪表与HUD车道线虚实区分显示",
@@ -709,7 +711,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanClusterRadarObjects",
         "title": "클러스터·HUD 레이더 주변차량 보강",
-        "descr": "순정 클러스터·HUD(CCNC_0x162)의 빈 전방2번(FF_ALT) 및 좌/우전방(LF/RF) 슬롯을 오픈파일럿 레이더(최대 120~150m)로 보강합니다. 0: OFF(순정 그대로·비상 백업), 1: Auto(순정 미감지 빈 슬롯만 레이더로 보강·권장), 2: ON(레이더 거리·위치 우선 최대 표시). 재부팅 없이 1초 내 즉시 반영됩니다.",
+        "descr": "순정 클러스터·HUD(CCNC_0x162) 빈 전방2번(FF_ALT) 및 좌/우전방(LF/RF) 슬롯을 레이더(최대 120~150m)로 보강 (0: OFF 순정 백업, 1: Auto 빈 슬롯만 보강·권장, 2: ON 레이더 우선 최대 표시, 재부팅 없이 1초 내 반영)",
         "etitle": "Cluster & HUD Radar Surround Objects",
         "edescr": "Enriches CCNC_0x162 FF_ALT & LF/RF cluster/HUD slots using openpilot radar tracks (0: OFF stock backup, 1: Auto fallback fill, 2: ON radar priority). Applies live within 1s.",
         "ctitle": "仪表与HUD雷达周边车辆补强",
@@ -725,7 +727,7 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanCleanMiciHud",
         "title": "콤마 4 화면 물결 무늬 제거 및 숫자·차선 정돈",
-        "descr": "콤마 4(mici) 주행 화면 하단 물결 무늬 배경을 제거하고 주행/설정속도·구간/커브 타깃·기어·간격·L/R 차선 종류 배지를 겹침 없이 깔끔하게 정렬합니다.",
+        "descr": "콤마 4(mici) 주행 화면 하단 물결 무늬 배경 제거 및 주행/설정속도·구간/커브 타깃·기어·간격·L/R 차선 종류 배지 비중첩 정렬",
         "etitle": "Clean Comma 4 HUD & Lane-Type Badge",
         "edescr": "Removes the wavy speed_bg overlay on Comma 4, aligns speed/target pills without overlap, and adds a compact L/R lane-type pill.",
         "ctitle": "清理Comma 4波浪背景并对齐数字与车道标",
@@ -743,16 +745,13 @@ CARSTATE_OS_ADD = "import os  # [IONIQ5N_IMPORT_OS]"
 CARSTATE_REAR_IMPORT_OLD = "from opendbc.car.hyundai.rear_gap import tbt_bsd_inputs"
 CARSTATE_REAR_IMPORT_NEW = "from opendbc.car.hyundai.rear_gap import tbt_bsd_inputs, REAR_SOURCES, REAR_INPUT_MAX_AGE_NS  # [IONIQ5N_REAR_GAP]"
 
-CARSTATE_CONST_ANCHOR = 'LEGACY_NAVI_RAMP_4B0_MSG = "NEW_MSG_4B0"'
-CARSTATE_CONST_ADD = """LEGACY_NAVI_RAMP_4DC_MSG = "NEW_MSG_4DC"      # [IONIQ5N_CAN_ATC_NOO_PATCH] Ioniq 5 N 8-byte ramp PROSHORT (path=9)
-LEGACY_NAVI_RAMP_SEG_4C1_MSG = "NEW_MSG_4C1"  # Ioniq 5 N 8-byte ramp SEGMENT (path=9)
-VEHICLE_NAVI_STUB_MPP_BRANCH_TYPE = 0xA9      # Ioniq 5 N MPP calculated-route continuation/turn stub
+CARSTATE_CONST_ANCHOR = 'LEGACY_NAVI_RAMP_4DC_MSG = "NEW_MSG_4DC"      # GV80 PE ccIC uses the 0x098 ramp layout in an 8-byte frame.'
+CARSTATE_CONST_ADD = """VEHICLE_NAVI_STUB_MPP_BRANCH_TYPE = 0xA9      # [IONIQ5N_CAN_ATC_NOO_PATCH] Ioniq 5 N MPP calculated-route continuation/turn stub
 VEHICLE_NAVI_TURN_MAX_QUEUE = 16
 VEHICLE_NAVI_HW_RAMP_FOWS = (3, 5, 7)         # 3=JC ramp, 5=IC ramp, 7=Rest/Toll ramp"""
 
 CARSTATE_INIT_ANCHOR = "    self.navi_ramp_4b0 = None"
 CARSTATE_INIT_ADD = """    self.navi_ramp_4dc = None  # [IONIQ5N_CAN_ATC_NOO_PATCH]
-    self.navi_ramp_seg_4c1 = None
     self.vehicleNaviRamp4dcTimestamp = 0
     self.vehicleNaviExt4b9Timestamp = 0
     self.vehicleNaviExt4bfTimestamp = 0
@@ -1069,16 +1068,14 @@ CARSTATE_LC5_SHARP_NEW = """    self._emit_vehicle_navi_curve(ret, candidates_ra
       if link_class == 5 and not is_ramp and curve["speed"] > 55.0:
         continue"""
 
-CARSTATE_PARSER_ANCHOR = "    pt_parser = register_vehicle_gps(CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CAN.ECAN, dbc_overlay=tbt_dbc))"
-CARSTATE_PARSER_ADD = """    for _opt_navi_msg in (LEGACY_NAVI_RAMP_4DC_MSG, LEGACY_NAVI_RAMP_SEG_4C1_MSG):  # [IONIQ5N_OPT_PARSER]
-      if _opt_navi_msg in getattr(getattr(pt_parser, "dbc", None), "name_to_msg", {}):
-        pt_parser._add_message(_opt_navi_msg, math.nan)"""
+CARSTATE_PARSER_ANCHOR = "    pt_parser = register_vehicle_gps(CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CAN.ECAN, dbc_overlay=pt_overlay))"
+CARSTATE_PARSER_ADD = """    if (LEGACY_NAVI_RAMP_4DC_MSG in getattr(getattr(pt_parser, "dbc", None), "name_to_msg", {}) and
+        0x4DC not in getattr(pt_parser, "message_states", {})):  # [IONIQ5N_OPT_PARSER]
+      pt_parser._add_message(LEGACY_NAVI_RAMP_4DC_MSG, math.nan)"""
 
 CARSTATE_READ_ANCHOR = '              add_and_cache(self.cp, LEGACY_NAVI_RAMP_4B0_MSG, "navi_ramp_4b0")'
 CARSTATE_READ_ADD = """              if LEGACY_NAVI_RAMP_4DC_MSG in getattr(getattr(self.cp, "dbc", None), "name_to_msg", {}):  # [IONIQ5N_READ_4DC]
-                add_and_cache(self.cp, LEGACY_NAVI_RAMP_4DC_MSG, "navi_ramp_4dc")
-              if LEGACY_NAVI_RAMP_SEG_4C1_MSG in getattr(getattr(self.cp, "dbc", None), "name_to_msg", {}):
-                add_and_cache(self.cp, LEGACY_NAVI_RAMP_SEG_4C1_MSG, "navi_ramp_seg_4c1")"""
+                add_and_cache(self.cp, LEGACY_NAVI_RAMP_4DC_MSG, "navi_ramp_4dc")"""
 
 CARSTATE_CALL_ANCHOR = "    self._update_vehicle_navi_curve_output(ret, link_class, frw_info, hda_fresh, now_ns=now_ns, tbt_pending=tbt_pending)"
 CARSTATE_CALL_ADD = "    self._consume_ioniq5n_navi_extensions(cp, link_class)  # [IONIQ5N_V70_EXT_CONSUME]"
@@ -1622,6 +1619,7 @@ DH_INIT_NEW = """    self.tbt_lane_signal = False  # [IONIQ5N_V50_DH_INIT]
     self._turn_gentle_end_confirm = 0
     self._manual_turn_promo_dir = BLINKER_NONE
     self.patchCanLeftAtcAutoLc = True
+    self.patchCanLowSpeedManualTurn = True
     self.patchCanSideSafeGapSec = 0.9
     self.patchCanKickEnabled = False"""
 
@@ -1660,6 +1658,7 @@ DH_PARAMS_100_ADD = """      def _dh_read_patch_int(k, dflt):  # [IONIQ5N_V4_DH_
         except Exception:
           return dflt
       self.patchCanLeftAtcAutoLc = bool(_dh_read_patch_int("PatchCanLeftAtcAutoLc", 1))
+      self.patchCanLowSpeedManualTurn = bool(_dh_read_patch_int("PatchCanLowSpeedManualTurn", 1))
       self.patchCanSideSafeGapSec = max(0.5, min(1.5, float(_dh_read_patch_int("PatchCanSideSafeGapSec", 9)) * 0.1))"""
 
 DH_TURN_HOLD_OLD = """    if maneuver_type == "turn" and abs(carstate.steeringAngleDeg) > 80 and orientation_rate_future < orientation_rate:
@@ -1752,7 +1751,7 @@ DH_MANUAL_LEFT_NEW = """    atc_lane_change_manual_only = (  # [IONIQ5N_V74_LEFT
       not self.patchCanLeftAtcAutoLc
     )"""
 
-DH_DASHED_CLEAR_OLD = """    atc_dashed_clear = (
+DH_DASHED_CLEAR_OLD = """    atc_inputs_clear = (
       right_atc_lane_change and
       self.lane_change_state == LaneChangeState.preLaneChange and self.laneChangeNeedTorque == 0 and
       (not self.next_lane_change or self.atc_repeat_crossed) and
@@ -1761,12 +1760,11 @@ DH_DASHED_CLEAR_OLD = """    atc_dashed_clear = (
       not getattr(carstate, 'cruiseCancelState', False) and str(getattr(carstate, 'gearShifter', '')) == 'drive' and
       not getattr(carstate, 'steerFaultTemporary', True) and not getattr(carstate, 'steerFaultPermanent', True) and
       line_stamp > 0 and 0 <= atc_now - line_stamp < .35 and
-      # Hyundai type 0 is an ordinary dashed line; type 5 is DLM inner-dashed.
-      # Color 0 is unknown. Keep both dashed types for known white/blue lines.
-      side.lane_line_info_raw in (10, 15, 30, 35) and side.lane_change_available and
-      side.bsd_hold_counter == 0 and not side.side_object_detected and
+      side.lane_change_available and side.bsd_hold_counter == 0 and not side.side_object_detected and
       not target_bsd and getattr(carstate, 'tbtRearInputsAvailable', False) and target_front_clear(radarState, left=target_left)
-    )"""
+    )
+    # Only known white/blue dashed and inner-dashed lines qualify for continuous retry.
+    atc_dashed_clear = atc_inputs_clear and side.lane_line_info_raw in (10, 15, 30, 35)"""
 DH_DASHED_CLEAR_NEW = """    _is_left_atc = (self.atc_type in ('fork left', 'atc left'))  # [IONIQ5N_V74_SAFE_GATE]
     _side_name = 'left' if _is_left_atc else 'right'
     _rear_blk = getattr(carstate, 'tbtLeftRearBlocked', True) if _is_left_atc else getattr(carstate, 'tbtRightRearBlocked', True)
@@ -1865,13 +1863,14 @@ DH_DASHED_CLEAR_NEW = """    _is_left_atc = (self.atc_type in ('fork left', 'atc
       desire_enabled = False
     _promo_dir_chk = getattr(self, "_manual_turn_promo_dir", BLINKER_NONE)
     if (_promo_dir_chk != BLINKER_NONE and (
+      not getattr(self, "patchCanLowSpeedManualTurn", True) or
       not lateral_active or not _manual_driver_enabled or not desire_enabled or side is None or
       blinker_state != _promo_dir_chk or self.turn_disable_count > 0 or self.desire_disable_count > 0 or
       self.lane_change_timer > LANE_CHANGE_TIME_MAX or trailer_maneuver_blocked or
       not math.isfinite(v_ego) or v_ego >= (40.0 / 3.6)
     )):
       self._manual_turn_promo_dir = BLINKER_NONE
-    atc_dashed_clear = (
+    atc_inputs_clear = (
       atc_lane_change_only and not _atc_no_enterable_lane and _atc_dir_allowed and side is not None and _lamp_ok and
       self.lane_change_state == LaneChangeState.preLaneChange and self.laneChangeNeedTorque == 0 and
       (not self.next_lane_change or self.atc_repeat_crossed) and
@@ -1880,11 +1879,11 @@ DH_DASHED_CLEAR_NEW = """    _is_left_atc = (self.atc_type in ('fork left', 'atc
       not getattr(carstate, 'cruiseCancelState', False) and str(getattr(carstate, 'gearShifter', '')) == 'drive' and
       not getattr(carstate, 'steerFaultTemporary', True) and not getattr(carstate, 'steerFaultPermanent', True) and
       line_stamp > 0 and 0 <= atc_now - line_stamp < .35 and
-      side.lane_line_info_raw in (10, 15, 30, 35) and side.lane_change_available and
-      side.bsd_hold_counter == 0 and not side.side_object_detected and
+      side.lane_change_available and side.bsd_hold_counter == 0 and not side.side_object_detected and
       not _bsd_now and getattr(carstate, 'tbtRearInputsAvailable', False) and
       not _rear_blk and side_front_clear(radarState, _side_name, v_ego=v_ego, gap_sec=self.patchCanSideSafeGapSec, cs=carstate)
-    )"""
+    )
+    atc_dashed_clear = atc_inputs_clear and side.lane_line_info_raw in (10, 15, 30, 35)"""
 
 DH_TURN_PULSE_OLD = """      elif self.lane_change_state == LaneChangeState.laneChangeStarting and atc_lane_change_only:
         self.auto_turn_signal = self.lane_change_direction
@@ -1932,12 +1931,14 @@ DH_MANUAL_TURN_PROMO_OLD = """      if self.maneuver_type == "lane_change" and n
 DH_MANUAL_TURN_PROMO_NEW = """      _mst_steer = float(getattr(carstate, "steeringAngleDeg", 0.0))  # [IONIQ5N_V74_MANUAL_TURN_PROMO]
       _promo_dir = getattr(self, "_manual_turn_promo_dir", BLINKER_NONE)
       if (_promo_dir != BLINKER_NONE and (
+        not getattr(self, "patchCanLowSpeedManualTurn", True) or
         not _manual_driver_enabled or not desire_enabled or side is None or
         blinker_state != _promo_dir or self.turn_disable_count > 0 or
         trailer_maneuver_blocked or not math.isfinite(v_ego) or v_ego >= (40.0 / 3.6)
       )):
         _promo_dir = BLINKER_NONE
       _manual_sharp_turn = (
+        getattr(self, "patchCanLowSpeedManualTurn", True) and
         _manual_driver_enabled and desire_enabled and side is not None and
         not trailer_maneuver_blocked and self.turn_disable_count == 0 and
         self.maneuver_type in ("none", "lane_change") and
@@ -1959,13 +1960,16 @@ DH_MANUAL_TURN_PROMO_NEW = """      _mst_steer = float(getattr(carstate, "steeri
         self.lane_change_state = LaneChangeState.off"""
 
 # Seal auto_lane_change_trigger bypass so pure ATC never crosses solid lines or skips rear/front radar!
-DH_SEAL_BYPASS_OLD = """              if can_start and right_atc_lane_change and not torque_applied and (
-                side.lane_line_info_mod == 5 or side.lane_line_info_raw in (10, 30)
-              ):
-                can_start = atc_dashed_ready"""
-DH_SEAL_BYPASS_NEW = """              # [IONIQ5N_V74_NO_BYPASS] Never allow pure ATC or native TBT/overtake auto-LC to cross solid lines or skip radar/BSD safety!
+DH_SEAL_BYPASS_OLD = """              if can_start and atc_lane_change_only and not torque_applied:
+                oem_bsd = getattr(carstate, "leftBlindspotOem" if target_left else "rightBlindspotOem", False)
+                can_start = not earlier_exit and not oem_bsd
+                # Raw 0 also occurs on cars without OEM lane-type input. Retain their geometry path.
+                if right_atc_lane_change and side.lane_line_info_raw != 0:
+                  can_start = can_start and (atc_dashed_ready if side.lane_line_info_mod in (0, 5) else atc_inputs_clear)"""
+DH_SEAL_BYPASS_NEW = """              # [IONIQ5N_V75_NO_BYPASS] Never allow pure ATC or native TBT/overtake auto-LC to cross solid lines or skip radar/BSD safety!
               if can_start and (right_atc_lane_change or atc_lane_change_only) and not torque_applied:
-                can_start = atc_dashed_ready
+                oem_bsd = getattr(carstate, "leftBlindspotOem" if target_left else "rightBlindspotOem", False)
+                can_start = (not earlier_exit) and (not oem_bsd) and atc_dashed_ready
               if can_start and self.tbt_lane_signal_dir in (BLINKER_LEFT, BLINKER_RIGHT) and driver_enabled and not torque_applied and side is not None:
                 _tside = 'left' if self.tbt_lane_signal_dir == BLINKER_LEFT else 'right'
                 _trear = getattr(carstate, 'tbtLeftRearBlocked', True) if _tside == 'left' else getattr(carstate, 'tbtRightRearBlocked', True)
@@ -3550,15 +3554,10 @@ def replace_whole(text: str, new_content: str, check_str: str) -> tuple[str, str
 
 
 def patch_dbc_by_id(text: str) -> tuple[str, str]:
-    has_1217 = bool(re.search(r"^BO_\s+1217\s+", text, re.M))
     has_1244 = bool(re.search(r"^BO_\s+1244\s+", text, re.M))
-    if has_1217 and has_1244:
+    if has_1244:
         return text, "already"
-    out = text.rstrip()
-    if not has_1217:
-        out += "\n" + DBC_4C1_BLOCK
-    if not has_1244:
-        out += "\n" + DBC_4DC_BLOCK
+    out = text.rstrip() + "\n" + DBC_4DC_BLOCK
     return out, "applied"
 
 
@@ -3624,17 +3623,17 @@ CONTROLSD_SR_NEW = """    try:  # [IONIQ5N_V47_CONTROLSD_SR]
 
 
 def patch_car_capnp(text: str) -> tuple[str, str]:
-    if "vehicleNaviLinkClass @145" in text:
+    if "vehicleNaviLinkClass @151" in text:
         return text, "already"
     m = re.search(r"^struct CarState\b.*?(?=^\})", text, re.M | re.S)
     if not m:
         raise RuntimeError("struct CarState not found in car.capnp")
     cs_block = m.group(0)
     used_ords = {int(x) for x in re.findall(r"@(\d+)\b", cs_block)}
-    collisions = sorted(set(range(142, 146)) & used_ords)
+    collisions = sorted(set(range(148, 152)) & used_ords)
     if collisions:
         raise RuntimeError(f"car.capnp CarState ordinal collision with upstream: {collisions}")
-    return insert_after(text, CAPNP_ANCHOR, CAPNP_ADDITION, "vehicleNaviLinkClass @145")
+    return insert_after(text, CAPNP_ANCHOR, CAPNP_ADDITION, "vehicleNaviLinkClass @151")
 
 
 def patch_carrot_settings_json(text: str) -> tuple[str, str]:
@@ -3650,21 +3649,17 @@ def patch_carrot_settings_json(text: str) -> tuple[str, str]:
         menu[existing_cat] = PATCH_MENU_CATEGORY
         changed = True
 
-    # Ensure SteerRatioHighSpeedRate appears right after SteerRatioRate in STEER_FEEL menu
-    def _insert_hs_sr(nodes):
+    # Ensure SteerRatioHighSpeedRate lives ONLY in PATCH_EXP (not duplicated in stock STEER_FEEL)
+    def _prune_hs_sr(nodes):
         nonlocal changed
         for node in nodes:
             if node.get("id") == "STEER_FEEL" and isinstance(node.get("params"), list):
-                plist = node["params"]
-                if "SteerRatioHighSpeedRate" not in plist:
-                    if "SteerRatioRate" in plist:
-                        plist.insert(plist.index("SteerRatioRate") + 1, "SteerRatioHighSpeedRate")
-                    else:
-                        plist.append("SteerRatioHighSpeedRate")
+                if "SteerRatioHighSpeedRate" in node["params"]:
+                    node["params"] = [k for k in node["params"] if k != "SteerRatioHighSpeedRate"]
                     changed = True
             if isinstance(node.get("groups"), list):
-                _insert_hs_sr(node["groups"])
-    _insert_hs_sr(menu)
+                _prune_hs_sr(node["groups"])
+    _prune_hs_sr(menu)
 
     params = data.setdefault("params", [])
     patch_names = {item["name"] for item in PATCH_SETTING_PARAMS}
@@ -3711,7 +3706,7 @@ def patch_params_keys(text: str) -> tuple[str, str]:
     kept = [ln for ln in lines if not any(k in ln for k in obsolete)]
     pruned = len(kept) != len(lines)
     cur = "".join(kept)
-    out, st = insert_after(cur, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"SteerRatioHighSpeedRate"')
+    out, st = insert_after(cur, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanLowSpeedManualTurn"')
     if pruned and st == "already":
         st = "applied"
     return out, st
@@ -3759,30 +3754,30 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
     if not ui_only:
         gen_dbc = repo / "opendbc_repo/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc"
         if gen_dbc.exists():
-            plan.append((gen_dbc, [("dbc_gen:0x4C1+0x4DC", patch_dbc_by_id)]))
+            plan.append((gen_dbc, [("dbc_gen:0x4DC", patch_dbc_by_id)]))
         plan.extend([
             (
                 repo / "opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc",
-                [("dbc_out:0x4C1+0x4DC", patch_dbc_by_id)],
+                [("dbc_out:0x4DC", patch_dbc_by_id)],
             ),
             (
                 repo / "opendbc_repo/opendbc/car/car.capnp",
-                [("capnp:vehicleNaviTurn+V4", patch_car_capnp)],
+                [("capnp:vehicleNaviTurn+V75", patch_car_capnp)],
             ),
             (
                 repo / "openpilot/common/params_keys.h",
-                [("params_keys:PatchCan*(19)+HS_SR", patch_params_keys)],
+                [("params_keys:PatchCan*(20)+HS_SR", patch_params_keys)],
             ),
             (
                 repo / "openpilot/selfdrive/carrot_settings.json",
-                [("settings_json:PATCH_EXP+HS_SR", patch_carrot_settings_json)],
+                [("settings_json:PATCH_EXP(21)", patch_carrot_settings_json)],
             ),
             (
                 repo / "opendbc_repo/opendbc/car/hyundai/carstate.py",
                 [
                     ("carstate:import_os", lambda t: insert_after(t, CARSTATE_OS_ANCHOR, CARSTATE_OS_ADD, "[IONIQ5N_IMPORT_OS]")),
                     ("carstate:rear_gap_imp", lambda t: replace_once(t, CARSTATE_REAR_IMPORT_OLD, CARSTATE_REAR_IMPORT_NEW, "[IONIQ5N_REAR_GAP]")),
-                    ("carstate:consts", lambda t: insert_after(t, CARSTATE_CONST_ANCHOR, CARSTATE_CONST_ADD, "LEGACY_NAVI_RAMP_4DC_MSG")),
+                    ("carstate:consts", lambda t: insert_after(t, CARSTATE_CONST_ANCHOR, CARSTATE_CONST_ADD, "VEHICLE_NAVI_STUB_MPP_BRANCH_TYPE")),
                     ("carstate:init", lambda t: insert_after(t, CARSTATE_INIT_ANCHOR, CARSTATE_INIT_ADD, "self.navi_ramp_4dc")),
                     ("carstate:clear", lambda t: insert_after(t, CARSTATE_CLEAR_ANCHOR, CARSTATE_CLEAR_ADD, "[IONIQ5N_CLEAR_TURNS]")),
                     ("carstate:4b9_route_age", lambda t: replace_once(t, CARSTATE_4B9_TIMEOUT_OLD, CARSTATE_4B9_TIMEOUT_NEW, "[IONIQ5N_SPARSE_4B9_ROUTE]")),
@@ -3871,7 +3866,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("desire:left_auto_lc", lambda t: replace_once(t, DH_MANUAL_LEFT_OLD, DH_MANUAL_LEFT_NEW, "[IONIQ5N_V74_LEFT_AUTO]")),
                     ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V74_SAFE_GATE]")),
                     ("desire:manual_turn_promo", lambda t: replace_once(t, DH_MANUAL_TURN_PROMO_OLD, DH_MANUAL_TURN_PROMO_NEW, "[IONIQ5N_V74_MANUAL_TURN_PROMO]")),
-                    ("desire:seal_bypass", lambda t: replace_once(t, DH_SEAL_BYPASS_OLD, DH_SEAL_BYPASS_NEW, "[IONIQ5N_V74_NO_BYPASS]")),
+                    ("desire:seal_bypass", lambda t: replace_once(t, DH_SEAL_BYPASS_OLD, DH_SEAL_BYPASS_NEW, "[IONIQ5N_V75_NO_BYPASS]")),
                     ("desire:turn_pulse", lambda t: replace_once(t, DH_TURN_PULSE_OLD, DH_TURN_PULSE_NEW, "[IONIQ5N_V74_TURN_PULSE]")),
                 ],
             ),

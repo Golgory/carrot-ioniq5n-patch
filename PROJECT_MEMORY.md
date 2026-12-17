@@ -1,14 +1,15 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-17 00:34 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.16-ioniq5n-rust-v1.2"` (`apply_rust_patch.py`, SHA-256 `c120c6580264e1378bba42855b504fbe619d1a927e12059db1f13567a2c060a0`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.45.30` 배포·빌드·기동 완료)
-- **기반 오픈파일럿 브랜치 전환**: `carrot-wip` (Python) → **`ajouatom/openpilot` `bin9208/carrot-rust-dev`** (`234468f26e44dfff164b49b88ff615f9fde618f1`, Rust 1.94 코어 데몬, `v1.2` 71-크레이트 릴리즈 빌드 완료, `/data/params_backup_20261216_v74.tar.gz` `113,523 B` 백업 보관)
-- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 제로트러스트 감사 `CONFIRM`** (Critical `0` / Major `0` / Minor `0` / Info `3`, SHA-256 일치, `--check` `0 ready / 122 already / 0 failed`, `41/41` 파일 HEAD 리플레이 일치, `0 unsafe`, 21개 개인 설정 전부 `PATCH_EXP` (`패치(실험)`) 전용 탭 등록 및 실배선 검증, 10개 크레이트 단위 테스트 **`474/474` PASS**, 경고 0건, 신규 ARM64 ELF 6종 및 `NEW_MSG_4DC` DBC·`:7000/api/settings` 실응답 검증 완료)
+- **최종 갱신일**: 2026-12-18 00:56 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.5"` (`apply_patch.py`, SHA-256 `8e6687b4502ca65e732ada955c09407f414c6514e4194dd8672558b99bf6b223`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.0.150` 배포·C++ 재빌드 완료)
+- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`d572736421ec8c156ba3fda195bde73468c9679a`)** 클린 복귀 + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + `ensure_params_build.sh` / `system/manager/build.py` / `params_check.py` 전체 C++ 빌드 완료
+- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 감사 `CONFIRM`** (Critical `0` / Major `0` / Minor `1` / Info `3`, SHA-256 일치, `--check` `83/83 already` + `patch_pull.js ok`, `PATCHED_REL_FILES` 25/25 + `REVERT_EXTRA_REL_FILES` 100% 커버, 19개 파이썬 모듈 `LOAD_GLOBAL` 미해결 `0`건 / 퇴역 심볼 `0`건, `car.capnp` `@0..@151` 충돌 0건, 21개 개인 설정 전부 `PATCH_EXP` 전용 탭 격리, `test_settings_schema.py` `61/61` · `test_blink_display.py` `20/20` · `test_common_navi_tbt.py` `24/24` · `test_genesis_gv80_pe.py` `5/5` PASS)
 - **사용자 운영 선호**:
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
   - N16 v8 모델: 외장 장치(Jetson/eGPU) 전용이므로 패스 확정.
-  - 업스트림 `carrot-wip`에 정식 반영된 CAN 기능은 커스텀 패치에서 제거하고, 아이오닉 5 N 고유 보강 기능만 유지하는 최소화 원칙 적용 (`v7.0`~`v7.1`).
-  - 2026-12-08 기준 아이오닉 5 N 전용 하드웨어·기능 스위치 35개 유지 + 튜닝값 68개 기본값 초기화 완료; 2026-12-09 업스트림 `NaviTurn` 채택에 따라 **`VehicleNaviRouteDrive=1`** 활성화(`AtcPreLaneChange=0`, `VehicleNaviAtcPreLaneChange=0`, `VehicleNaviAtcSeparateSettings=0`, `LongitudinalPersonality=1` 확정).
+  - 업스트림 `carrot-wip`에 정식 반영된 CAN 기능은 커스텀 패치에서 제거하고, 아이오닉 5 N 실차 로그에서 실제 사용이 입증된 비트·기능만 ON 유지하는 최소화 원칙 적용 (`v7.0`~`v7.5`).
+  - 개인 패치 설정은 모두 전용 탭 **`"패치(실험)"` (`PATCH_EXP`, 21개)**에만 통합 배치.
+  - 2026-12-08 기준 아이오닉 5 N 전용 하드웨어·기능 스위치 35개 유지 + 튜닝값 68개 기본값 초기화 완료; 업스트림 `NaviTurn` 채택에 따라 **`VehicleNaviRouteDrive=1`**, **`VehicleNaviAtcSeparateSettings=0`** 유지(`AtcPreLaneChange`/`VehicleNaviAtcPreLaneChange`는 업스트림 `d5727364`에서 완전 퇴역).
 
 ---
 
@@ -17,16 +18,33 @@
 | 항목 | 상세 정보 |
 | :--- | :--- |
 | **차량** | 2024 현대 아이오닉 5 N (`HYUNDAI_IONIQ_5_N`, ccNC CAN-FD, HDA II, `hyundai_m` 하네스) |
-| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.45.30:7000`** (복구 포트 `:6999`, 이전 IP: `192.168.45.105`, `172.30.1.43`, `192.168.45.249`, `192.168.45.34`, `172.30.1.90` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
-| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`bin9208/carrot-rust-dev`**, 순정 커밋 **`234468f2`** (전 핵심 데몬 100% Rust 1.94, `#![forbid(unsafe_code)]`, `rust/tools/device_build.sh`로 기기 내 오프라인 컴파일) |
+| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.0.150:7000`** (복구 포트 `:6999`, 이전 IP: `192.168.45.30`, `192.168.45.105`, `172.30.1.43`, `192.168.45.249`, `192.168.45.34`, `172.30.1.90` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
+| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`d5727364`** (Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
-| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_rust_patch.py`** [현행 Rust용], `apply_patch.py` [레거시 Python용], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
-| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**41개** 파일 수정, `122 ops`, `--revert` 및 `rust/bin/radarcan-dbc/hyundai_canfd_generated.dbc` 자동 동기화 지원) |
+| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.5`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
+| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**25개** 파일 수정 + `web/js/patch_pull.js`, `83 ops`, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
 | **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v7.5`)
+
+### `v7.5` (2026-12-18 — `carrot-rust-dev` → 최신 `carrot-wip` `d5727364` 복귀·재빌드 + 356세그먼트 `245.11 km` CAN 비트 전수 실사용 감사 + `0x4C1` 데드코드 제거 + Carbon `high` 패치 전용 1차 `CONFIRM`)
+- **브랜치 복귀 및 최신 업스트림 `carrot-wip` (`960874fd..d5727364`, 16커밋) 리베이스**:
+  - `rust-v1.2` 41개 파일 클린 리버트 및 `/data/openpilot/rust` 제거 후 순정 `origin/carrot-wip` **`d5727364`** 체크아웃.
+  - `car.capnp` 커스텀 필드 4개를 업스트림 Casper EV (`@142..@147`, `stockSccLeadFrozen`) 뒤 **`@148..@151`**(`vehicleNaviTurnNextLanes`, `vehicleNaviSegmentSpeedLimit`, `tbtLeftRearBlocked`, `vehicleNaviLinkClass`)로 재배치.
+  - `carstate.py`에서 업스트림 GV80 PE `0x4DC` (`LEGACY_NAVI_RAMP_4DC_MSG`, `pt_overlay`)와 충돌 없이 공존하도록 앵커 정합(`test_genesis_gv80_pe.py` 5/5 PASS).
+  - `desire_helper.py`를 업스트림 `61cd4b89`/`44540dd5`(`atc_inputs_clear`/`atc_dashed_clear`, `ATC_SOLID_HOLD_S` 제거)에 맞춰 `DH_DASHED_CLEAR` 및 `DH_SEAL_BYPASS` 갱신, **`PatchCanLowSpeedManualTurn`** (`BOOL`, 기본 `1`) 파라미터 신규 추가 및 `[T4b]` 실배선.
+  - 21개 개인 패치 설정 전부를 **`"패치(실험)"` (`PATCH_EXP`)** 전용 탭에 격리(`SteerRatioHighSpeedRate`를 `STEER_FEEL`에서 제거·통합, 21개 `descr` 한국어 문체 `test_settings_schema.py` 61/61 정합).
+- **12/15~12/17 356세그먼트(`245.11 km`) 원시 CAN·기능 실사용 전수 감사 결과**:
+  - **완전 제거(데드코드)**: **`0x4C1` (`NEW_MSG_4C1`)** — CAN 1,308프레임(유효 654) 수신되나 소비자 0건 → DBC 및 `carstate.py`에서 완전 삭제. *(참고: `0x2A3` EV4/PV5 TBT는 12프레임/6비영 미사용, `0x4B0`/`0x4B7`은 0프레임)*
+  - **OFF 확정 (`0`)**: **`PatchCanNonHighwayCurve = 0`** (`LC5` `<=55 km/h` 급커브 0건 / 245.11 km).
+  - **ON 확정 (`1`)**:
+    - ADASIS v2 코어(`0x4BF` 21,674 / `0x4B9` 6,629 [50% all-FF 패딩] / `0x4B4` 392,024 / `0x4A3` 211,938 [`LC1=699k, LC2=27k, LC3=31k, LC5=277k`] / `0x4BA` 71,456 / `extNav=0`, `vNaviAvail=392k`, `seg_spd_lim=722k`, `turn_next_lanes=663k`) → `PatchCanAtcEnable=1`, `PatchCanLeftAtcAutoLc=1`, `PatchCanHighwayNooEnable=1`, `PatchCanArterialForkAngle=28`.
+    - `0x4DC` 고속 램프 곡률(12,424프레임 / 실곡률 6,212건, 본선 직진 오작동 0건) → `PatchCanRamp4dcEnable=1`.
+    - 클러스터 점선(`0x362` 418,305건, 백색 점선 `10`=1.395M · 실선 `11`=1.100M · 황색 `21/24`=325k · **청색 버스차선 `30`=18,663건**) & 레이더 보강/후방 15 m(`0x162`/`0x1EA` 각 842k, `tbtLeftRearBlocked=714k`, `tbtRightRearBlocked=166k`) → `PatchCanClusterDashedLine=1`, `PatchCanClusterRadarObjects=1`, `PatchCanSideSafeGapSec=9`, `PatchCanCleanMiciHud=1`.
+    - 저속 `<30 km/h >=50°` 수동 급회전 27,107프레임 → `PatchCanLowSpeedManualTurn=1`; 고속 `>=80 km/h` 575,275프레임(27.4%, vmax 167 km/h) → `SteerRatioHighSpeedRate` 유지; 고속 저속앞차 추월 후보 66,874프레임 → `PatchCanAutoOvertakeEnable=1`, `PatchCanAutoOvertakeReturn=1`.
+- **빌드 & 검증**: `launch_chffrplus.sh`와 동일하게 `/data/openpilot/pydeps` 오프라인 휠(`libjpeg`, `eigen`, `acados`, `catch2`, `opencv-python-headless`, `shapely` 등) 부트스트랩 → `ensure_params_build.sh` + `system/manager/build.py` + `params_check.py` 완료(`V75_BUILD_OK`), 통합 검증 `59/59 PASS` + **Gemini 4 Carbon (`high`) 패치 코드 전용 1차 `CONFIRM` (`0 Critical / 0 Major / 1 Minor / 3 Info`)**.
 
 ### `rust-v1.2` (2026-12-17 — 21개 개인 설정 전부 `패치(실험)` 전용 탭 통합 + 클린 `mici` HUD·자동추월·고속 SR 등 전항목 Rust 실배선 + Carbon `high` 1차 `CONFIRM`)
 - **전용 개인 설정 탭 `"패치(실험)"` (`PATCH_EXP`) 단일 통합**:
@@ -197,17 +215,17 @@
 
 ## 4. 실차 CAN 하드웨어 구성 & 패치 불변식 (요약)
 
-- **순정 내비 ADASIS v2 (Bus 0 ECAN, 8B)**: `0x4A3`(`LinkClass`: 1=고속도로, 2=IC, 3=JC, 5=국도/간선, 0=시내), `0x4B4`(POSITION 1~10 Hz 생존 기준), `0x4B9`(SEGMENT, `0xFF*8` 패딩 무시 + 600초 희소 유지), `0x4BA`(PROSHORT 곡률), `0x4BF`(STUB `0xA9` 최대 2,000 m 예고, `vl_all` 버스트 전수 소비), `0x4DC`(1244 램프 곡률), `0x4C1`(1217 램프 세그먼트).
+- **순정 내비 ADASIS v2 (Bus 0 ECAN, 8B)**: `0x4A3`(`LinkClass`: 1=고속도로, 2=IC, 3=JC, 5=국도/간선, 0=시내), `0x4B4`(POSITION 1~10 Hz 생존 기준), `0x4B9`(SEGMENT, `0xFF*8` 패딩 무시 + 600초 희소 유지), `0x4BA`(PROSHORT 곡률), `0x4BF`(STUB `0xA9` 최대 2,000 m 예고, `vl_all` 버스트 전수 소비), `0x4DC`(1244 램프 곡률). *(미사용 `0x4C1`은 `v7.5`에서 완전 제거)*
 - **차선변경·안전 센서 & SPAS 킥**: SPAS 깜박이 Bus 0 `0x165/0x16A/0x3C1`, 측후방 BSD Bus 2 `0x1BA`, 후방 15 m `0x162`/`0x1EA`(24.9 m 포화), 점선 허용 코드 `(10, 15, 30, 35)`, 사전 깜박이 예고 `1.0 s`, 신호등 감지 중단은 `LinkClass == 1` 전용.
 - **DBC 이중 패치 + 동적 가드**: `generator/hyundai/hyundai_canfd.dbc`와 `hyundai_canfd_generated.dbc` 양쪽 패치 + `carstate.py` `name_to_msg` 존재 확인.
 - **2중 Git Pull 구조**: 당근웹 `[git pull]`은 업스트림 `carrot-wip` 갱신 후 패치 자동 재적용(실패 시 `--ui-only` 폴백), `[패치 pull]`은 `/data/carrot_patch` 갱신 → `--revert → --check → apply` 원클릭 수행.
 
 ---
 
-## 5. 다음 주행 테스트 체크리스트 (`bin9208/carrot-rust-dev` `234468f2` + `rust-v1.1` 실차 검증용)
+## 5. 다음 주행 테스트 체크리스트 (`carrot-wip` `d5727364` + `v7.5` 실차 검증용)
 
-1. **초기 부팅 & Rust 데몬 기동 확인**: 재부팅 후 `openpilot-launch`가 `rust/bin/` 신규 바이너리(`card`, `carrot-man`, `driving-modeld`, `ui`, `cluster`, `carrot-server`)로 정상 부팅되고 `commIssue`가 0인지 확인.
-2. **순정 CAN ADASIS v2 시내 90° 회전 & 회전교차로**: `85~110 m` 외측 차로 조기 턴 깜박이(중간 차로 실선 오작동 없음), `>50 m` 전용 회전 포켓 점선 진입 시 `atc` 자동 전환, 회전교차로(`FOW=4`) 오턴 없음, 교차로 `17 km/h` 감속 및 탈출 재가속 확인.
-3. **고속도로 IC/JC `2,000 m` (램프 `1,000 m`) Pure-CAN NOO**: `LinkClass=1/2`에서 데드락 없이 SPAS 자동 깜박이·차선변경 진입, 깜박이 소등 후에도 `0x4DC` 램프 곡률 감속 및 `PatchCanNooForkMaxSpeed=90` 속도 제한 정상 작동(운전자 분기 취소 시 감속 해제) 확인.
-4. **대칭 좌/우 5-Gate TBT & `mici` HUD**: 좌/우회전 TBT 모두 자동 차선변경 및 `"좌/우 · TBT 차선 · 준비 / 좌측·우측 BSD 감지"` 문구 정상 표기, `mici` 화면의 레인모드(시안-블루) vs 레인리스(네온-그린) 경로 색상 및 배지 확인.
-5. **ccNC 계기판 & 조향/감속 체감**: 아이오닉 5 N ccNC 계기판 점선 차선(`8/10`)·HDP 아이콘 정상 표시, 기존 튜닝(`CustomSteerMax=384`, `StopDistanceCarrot=400`, `UseLaneLineSpeed=30`, `AutoCurveSpeedTurnLowerLimit=17`) 체감 확인. *(참고: 현재 `LongitudinalPersonality=0(G1)` 상태 — 감속이 날카로우면 `1(G2)`로 조정 가능)*
+1. **재부팅 후 Python `carrot-wip` 기동 & 당근웹 확인**: 재부팅 후 `:7000/api/settings`에서 `PATCH_EXP` (`패치(실험)`) 탭 21개 항목 정상 노출 및 `commIssue = 0` 확인.
+2. **순정 CAN ADASIS v2 시내 90° 회전 & 저속 수동 급회전 (`PatchCanLowSpeedManualTurn=1`)**: `85~110 m` 외측 차로 조기 턴 깜박이, `>50 m` 전용 회전 포켓 점선 언래치(`0.30 s`), `<30 km/h >=45°` 수동 깜박이 급회전 시 회전 중 풀림 없음 확인.
+3. **고속도로 IC/JC `2,000 m` (램프 `1,000 m`) Pure-CAN NOO & `0x4DC` 램프 곡률**: `LinkClass=1/2`에서 데드락 없이 SPAS 자동 깜박이·차선변경 진입, `0x4DC` 램프 감속 및 `PatchCanNooForkMaxSpeed=80` 정상 동작(`0x4C1` 제거 후 회귀 없음) 확인.
+4. **대칭 좌/우 5-Gate TBT · 자동 추월 · `mici` Clean HUD**: 좌/우 `"좌/우 · TBT 차선 · 준비 / 좌측·우측 BSD 감지"` 문구, `PatchCanCleanMiciHud=1` 비중첩 레이아웃, `0x362` 청색 버스차선(`30`) 및 클러스터 점선·레이더 보강 확인.
+5. **주행 체감 점검**: `PatchCanNonHighwayCurve=0` 유지로 국도 직선 오감속 0건 확인, 필요 시 `"패치(실험)"` 탭에서 `PatchCanAutoOvertakeEnable`·`PatchCanLowSpeedManualTurn`·`SteerRatioHighSpeedRate`를 즉시 ON/OFF·수치 조절.
