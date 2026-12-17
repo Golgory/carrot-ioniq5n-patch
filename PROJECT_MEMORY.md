@@ -1,9 +1,9 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-18 00:56 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.5"` (`apply_patch.py`, SHA-256 `8e6687b4502ca65e732ada955c09407f414c6514e4194dd8672558b99bf6b223`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.0.150` 배포·C++ 재빌드 완료)
-- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`d572736421ec8c156ba3fda195bde73468c9679a`)** 클린 복귀 + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + `ensure_params_build.sh` / `system/manager/build.py` / `params_check.py` 전체 C++ 빌드 완료
-- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 감사 `CONFIRM`** (Critical `0` / Major `0` / Minor `1` / Info `3`, SHA-256 일치, `--check` `83/83 already` + `patch_pull.js ok`, `PATCHED_REL_FILES` 25/25 + `REVERT_EXTRA_REL_FILES` 100% 커버, 19개 파이썬 모듈 `LOAD_GLOBAL` 미해결 `0`건 / 퇴역 심볼 `0`건, `car.capnp` `@0..@151` 충돌 0건, 21개 개인 설정 전부 `PATCH_EXP` 전용 탭 격리, `test_settings_schema.py` `61/61` · `test_blink_display.py` `20/20` · `test_common_navi_tbt.py` `24/24` · `test_genesis_gv80_pe.py` `5/5` PASS)
+- **최종 갱신일**: 2026-12-18 01:37 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.6"` (`apply_patch.py`, SHA-256 `d1c9148e80341a489091fcd42bd9dd4f077708ec5f2c0dd29978456b962b181d`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.0.150` 배포·실재부팅 검증 완료)
+- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`d572736421ec8c156ba3fda195bde73468c9679a`)** 클린 복귀 + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + `ensure_params_build.sh` / `system/manager/build.py` / `params_check.py` 전체 C++ 빌드 완료 + **`v7.6` 해시 검증형 고속 부팅 (`49초 → 18초`, `-31초` 실측)**
+- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 감사 `CONFIRM`** (`v7.5` 본감사 + `v7.6` 델타 감사 모두 Critical `0` / Major `0`, SHA-256 일치, `--check` `89/89 already` + `patch_pull.js ok`, `PATCHED_REL_FILES` 26/26 + `REVERT_EXTRA_REL_FILES` 100% 커버, `is_prebuilt() == False` 보존, 19개 파이썬 모듈 `LOAD_GLOBAL` 미해결 `0`건 / 퇴역 심볼 `0`건, `car.capnp` `@0..@151` 충돌 0건, 21개 개인 설정 전부 `PATCH_EXP` 전용 탭 격리, `test_settings_schema.py` `61/61` · `test_blink_display.py` `20/20` · `test_common_navi_tbt.py` `24/24` · `test_genesis_gv80_pe.py` `5/5` PASS)
 - **사용자 운영 선호**:
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
   - N16 v8 모델: 외장 장치(Jetson/eGPU) 전용이므로 패스 확정.
@@ -21,13 +21,24 @@
 | **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.0.150:7000`** (복구 포트 `:6999`, 이전 IP: `192.168.45.30`, `192.168.45.105`, `172.30.1.43`, `192.168.45.249`, `192.168.45.34`, `172.30.1.90` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
 | **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`d5727364`** (Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
-| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.5`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
-| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**25개** 파일 수정 + `web/js/patch_pull.js`, `83 ops`, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
+| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.6`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
+| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**26개** 파일 수정 + `web/js/patch_pull.js`, `89 ops`, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
 | **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v7.5`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v7.6`)
+
+### `v7.6` (`ef3bae7`, 2026-12-18 — 해시 검증형 고속 부팅 최적화 `49초 → 18초` 실측 + Carbon `high` 델타 1차 `CONFIRM`)
+- **원인 프로파일링 (`192.168.0.150` 실측)**: `carrot-wip` 총 부팅 `49초` 중 Python 데몬 기동은 `6초`에 불과하고, `launch_chffrplus.sh`의 17회 직렬 `python3 -c` 휠 검사(`~7~9초`)와 `prebuilt` 미존재로 인한 매 부팅 SCons 2,705노드 재검사 + `params_check.py` 2회 중복 실행(`24초`)이 전체의 67%(`33초`)를 점유.
+- **3단계 해시 검증형 고속 부팅 (`launch_chffrplus.sh`, `dispatcher.py`, `apply_patch.py` — `PATCHED_REL_FILES` 26파일 정식 관리)**:
+  1. **`pydeps` 휠 스탬프 (`$PYDEPS/.ioniq5n_pydeps_stamp`)**: `/VERSION` + `python3 -V` + `launch_chffrplus.sh` 해시 + `third_party/wheels/` 목록 일치 및 `$PYDEPS` 비어있지 않을 때 17회 직렬 검사 스킵 (`9초 → 2초`).
+  2. **SCons 빌드 스탬프 (`$SCONS_CACHE/.ioniq5n_fastboot_build_stamp`, `/data/openpilot/prebuilt` 미생성 → `is_prebuilt() == False` 100% 보존)**: `/VERSION` + `git HEAD` + `SConstruct` + `params_keys.h` + `params_pyx.so` + `.capnp` 4종 + `hyundai_canfd*.dbc` + `apply_patch.py` + 수정된 C/C++/Cython/capnp/DBC 파일 해시(`~196 ms`) 일치 & 5개 네이티브 바이너리 존재 시 SCons 및 중복 `params_check.py` 스킵 (`24초 → 2초`).
+  3. **3중 자동 무효화 (`[git pull]` 100% 안전)**: (a) 해시 불일치 시 자동 재빌드, (b) `dispatcher.py` `[git pull]` 성공 시 즉시 스탬프 삭제, (c) `apply_patch.py` 변경 적용/`--revert` 및 `Rebuild All` (`rm -rf $SCONS_CACHE`) 시 자동 삭제.
+- **실차 재부팅 실측 검증 (`192.168.0.150`, `01:35:44 → 01:36:02`)**:
+  - **전원 인가 → `ui.ui` / `carrot_man` / `jetlink` 기동 완료: `49초 → 18초` (`-31초`, 63% 단축, 2.7배 가속)** (`launch_chffrplus.sh` → `manager.py`: `36초 → 6초`).
+  - `GET :7000/api/settings` `ok=True`, `PATCH_EXP=21항목`, `prebuilt_exists=False` 확인.
+  - **Gemini 4 Carbon (`high`) 델타 감사 `CONFIRM` (Critical `0` / Major `0`)**.
 
 ### `v7.5` (2026-12-18 — `carrot-rust-dev` → 최신 `carrot-wip` `d5727364` 복귀·재빌드 + 356세그먼트 `245.11 km` CAN 비트 전수 실사용 감사 + `0x4C1` 데드코드 제거 + Carbon `high` 패치 전용 1차 `CONFIRM`)
 - **브랜치 복귀 및 최신 업스트림 `carrot-wip` (`960874fd..d5727364`, 16커밋) 리베이스**:
