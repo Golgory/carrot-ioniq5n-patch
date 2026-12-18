@@ -313,7 +313,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.18-ioniq5n-v7.9"
+PATCH_VERSION = "2026.12.18-ioniq5n-v7.9.1"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -1678,7 +1678,7 @@ DH_PARAMS_TBT_NEW = """      _tbt_req, _tbt_dir = lane_request_direction(journal
       self.patchCanKickEnabled = bool(self.kick_supported and kick and mode == 2)"""
 
 DH_PARAMS_100_ANCHOR = "      self.laneChangeLeverWait = self.params.get_bool(\"LaneChangeLeverWait\")"
-DH_PARAMS_100_ADD = """      def _dh_read_patch_int(k, dflt):  # [IONIQ5N_V4_DH_PARAMS]
+DH_PARAMS_100_ADD = """      def _dh_read_patch_int(k, dflt):  # [IONIQ5N_V791_DH_PARAMS]
         raw = None
         try:
           raw = self.params.get(k)
@@ -1707,7 +1707,8 @@ DH_PARAMS_100_ADD = """      def _dh_read_patch_int(k, dflt):  # [IONIQ5N_V4_DH_
           return dflt
       self.patchCanLeftAtcAutoLc = bool(_dh_read_patch_int("PatchCanLeftAtcAutoLc", 1))
       self.patchCanLowSpeedManualTurn = bool(_dh_read_patch_int("PatchCanLowSpeedManualTurn", 1))
-      self.patchCanSideSafeGapSec = max(0.5, min(1.5, float(_dh_read_patch_int("PatchCanSideSafeGapSec", 9)) * 0.1))"""
+      self.patchCanSideSafeGapSec = max(0.5, min(1.5, float(_dh_read_patch_int("PatchCanSideSafeGapSec", 9)) * 0.1))
+      self.patchCanDistOffsetM = max(-20.0, min(20.0, float(_dh_read_patch_int("PatchCanDistOffsetM", 0))))"""
 
 DH_TURN_HOLD_OLD = """    if maneuver_type == "turn" and abs(carstate.steeringAngleDeg) > 80 and orientation_rate_future < orientation_rate:
       self.turn_disable_count = int(10.0 / DT_MDL)
@@ -1813,7 +1814,7 @@ DH_DASHED_CLEAR_OLD = """    atc_inputs_clear = (
     )
     # Only known white/blue dashed and inner-dashed lines qualify for continuous retry.
     atc_dashed_clear = atc_inputs_clear and side.lane_line_info_raw in (10, 15, 30, 35)"""
-DH_DASHED_CLEAR_NEW = """    _is_left_atc = (self.atc_type in ('fork left', 'atc left'))  # [IONIQ5N_V74_SAFE_GATE]
+DH_DASHED_CLEAR_NEW = """    _is_left_atc = (self.atc_type in ('fork left', 'atc left'))  # [IONIQ5N_V791_SAFE_GATE]
     _side_name = 'left' if _is_left_atc else 'right'
     _rear_blk = getattr(carstate, 'tbtLeftRearBlocked', True) if _is_left_atc else getattr(carstate, 'tbtRightRearBlocked', True)
     _bsd_now = getattr(carstate, 'leftBlindspot', True) if _is_left_atc else getattr(carstate, 'rightBlindspot', True)
@@ -1866,15 +1867,18 @@ DH_DASHED_CLEAR_NEW = """    _is_left_atc = (self.atc_type in ('fork left', 'atc
     self._atc_turn_gate_last_td = _td_can if (self._atc_turn_gate_type and math.isfinite(_td_can)) else 999.0
     _atc_turn_early_block = False
     if _pure_can_atc_turn:
-      if not getattr(self, '_atc_turn_gate_open', False) and math.isfinite(_td_can):
+      _dist_off_raw = float(getattr(self, 'patchCanDistOffsetM', 0.0))
+      _dist_off = max(-20.0, min(20.0, _dist_off_raw)) if math.isfinite(_dist_off_raw) else 0.0
+      _td_eff = (_td_can - _dist_off) if math.isfinite(_td_can) else math.nan
+      _gate_steer = float(getattr(carstate, 'steeringAngleDeg', 0.0))
+      _gate_steer_fin = math.isfinite(_gate_steer)
+      if not getattr(self, '_atc_turn_gate_open', False) and math.isfinite(_td_eff):
         _ve_gate = float(v_ego) if math.isfinite(v_ego) else 0.0
-        _gate_steer = float(getattr(carstate, 'steeringAngleDeg', 0.0))
-        _gate_steer_fin = math.isfinite(_gate_steer)
         _gate_hit = False
         if self.atc_type == 'turn right':
-          if _td_can <= max(26.0, _ve_gate * 1.5):
+          if _td_eff <= max(32.0, _ve_gate * 1.8):
             _gate_hit = True
-          elif _td_can <= 44.0:
+          elif _td_eff <= 46.0:
             if _gate_steer_fin and _gate_steer <= -25.0:
               _gate_hit = True
             else:
@@ -1888,9 +1892,9 @@ DH_DASHED_CLEAR_NEW = """    _is_left_atc = (self.atc_type in ('fork left', 'atc
               except Exception:
                 pass
         elif self.atc_type == 'turn left':
-          if _td_can <= max(26.0, _ve_gate * 1.5):
+          if _td_eff <= max(35.0, _ve_gate * 1.8):
             _gate_hit = True
-          elif _td_can <= 44.0:
+          elif _td_eff <= 48.0:
             if _gate_steer_fin and _gate_steer >= 25.0:
               _gate_hit = True
             else:
@@ -1905,8 +1909,11 @@ DH_DASHED_CLEAR_NEW = """    _is_left_atc = (self.atc_type in ('fork left', 'atc
                 pass
         if _gate_hit:
           self._atc_turn_gate_open = True
-      if not getattr(self, '_atc_turn_gate_open', False) and self.turn_direction == TurnDirection.none:
-        _atc_turn_early_block = True
+      if not getattr(self, '_atc_turn_gate_open', False):
+        if self.turn_direction != TurnDirection.none and math.isfinite(_td_eff) and _td_eff > 48.0 and (not _gate_steer_fin or abs(_gate_steer) < 45.0):
+          self.turn_direction = TurnDirection.none
+        if self.turn_direction == TurnDirection.none:
+          _atc_turn_early_block = True
     if _atc_no_enterable_lane or _atc_wrong_lane_turn or _atc_turn_early_block:
       desire_enabled = False
     _promo_dir_chk = getattr(self, "_manual_turn_promo_dir", BLINKER_NONE)
@@ -4306,11 +4313,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("desire:imp_gap", lambda t: replace_once(t, DH_IMPORT_GAP_OLD, DH_IMPORT_GAP_NEW, "[IONIQ5N_V60_DH_GAP]")),
                     ("desire:init", lambda t: replace_once(t, DH_INIT_OLD, DH_INIT_NEW, "[IONIQ5N_V50_DH_INIT]")),
                     ("desire:params_tbt", lambda t: replace_once(t, DH_PARAMS_TBT_OLD, DH_PARAMS_TBT_NEW, "[IONIQ5N_V4_DH_TBT]")),
-                    ("desire:params_100", lambda t: insert_after(t, DH_PARAMS_100_ANCHOR, DH_PARAMS_100_ADD, "[IONIQ5N_V4_DH_PARAMS]")),
+                    ("desire:params_100", lambda t: insert_after(t, DH_PARAMS_100_ANCHOR, DH_PARAMS_100_ADD, "[IONIQ5N_V791_DH_PARAMS]")),
                     ("desire:turn_hold_yaw", lambda t: replace_once(t, DH_TURN_HOLD_OLD, DH_TURN_HOLD_NEW, "[IONIQ5N_V61_TURN_HOLD_PR608]")),
                     ("desire:pre_signal_1.0s", lambda t: replace_once(t, DH_TBT_ADMIT_OLD, DH_TBT_ADMIT_NEW, "[IONIQ5N_V72_PRE_SIGNAL]")),
                     ("desire:left_auto_lc", lambda t: replace_once(t, DH_MANUAL_LEFT_OLD, DH_MANUAL_LEFT_NEW, "[IONIQ5N_V74_LEFT_AUTO]")),
-                    ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V74_SAFE_GATE]")),
+                    ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V791_SAFE_GATE]")),
                     ("desire:manual_turn_promo", lambda t: replace_once(t, DH_MANUAL_TURN_PROMO_OLD, DH_MANUAL_TURN_PROMO_NEW, "[IONIQ5N_V74_MANUAL_TURN_PROMO]")),
                     ("desire:seal_bypass", lambda t: replace_once(t, DH_SEAL_BYPASS_OLD, DH_SEAL_BYPASS_NEW, "[IONIQ5N_V75_NO_BYPASS]")),
                     ("desire:turn_pulse", lambda t: replace_once(t, DH_TURN_PULSE_OLD, DH_TURN_PULSE_NEW, "[IONIQ5N_V74_TURN_PULSE]")),
