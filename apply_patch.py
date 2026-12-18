@@ -313,7 +313,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.18-ioniq5n-v7.9.1"
+PATCH_VERSION = "2026.12.18-ioniq5n-v7.9.2"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -1158,8 +1158,14 @@ CARSTATE_RAMP_ARM_NEW = """    _tr_arm = getattr(self, "navi_turn", None)
       any(t["is_hw_exit"] and 0.0 <= t["target"] - self.totalDistance <= self.patchCanNooArmDist
           for t in getattr(self, "vehicleNaviTurns", []))
     )
+    # On Ioniq 5 N highway mainline (LinkClass==1, not yet on ramp), a right blinker for a lane change
+    # or 1.9 km NOO pre-lane-change must not prematurely arm an intermediate off-ramp 0x4DC curve.
+    _blinker_ok = blinker_matches_exit and (
+      on_ramp or not (self.patchCanAtcEnable and self.patchCanRamp4dcEnable and
+                      link_class == 1 and ret.vehicleNaviTurnSource != 1 and not noo_exit_armed)
+    )
     direct_arm = bool(self.vehicleNaviRampCurveControl and not both_blinkers and
-                      (noo_exit_armed or (in_ramp_zone and (tbt_matches_exit or blinker_matches_exit))))  # [IONIQ5N_V71_RAMP_ARM]"""
+                      (noo_exit_armed or (in_ramp_zone and (tbt_matches_exit or _blinker_ok))))  # [IONIQ5N_V792_RAMP_ARM]"""
 
 # v4.1 SAFETY (F-04 fix): Combine OEM 0x1BA Doppler BSD + front_bsd + real measurable <15.0m 0x162/0x1EA rear distance
 # (Avoids Ioniq 5 N 19.9m/20.0m display plateau false-blocking while catching all close rear vehicles 0..15m!)
@@ -4242,7 +4248,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("carstate:turn_out", lambda t: replace_once(t, CARSTATE_TURN_OUT_OLD, CARSTATE_TURN_OUT_NEW, "[IONIQ5N_V74_NOO_OUTPUT]")),
                     ("carstate:curve_gate", lambda t: replace_once(t, CARSTATE_CURVE_GATE_OLD, CARSTATE_CURVE_GATE_NEW, "[IONIQ5N_CURVE_GATE]")),
                     ("carstate:emit_promo", lambda t: replace_once(t, CARSTATE_EMIT_PROMO_OLD, CARSTATE_EMIT_PROMO_NEW, "[IONIQ5N_V61_EMIT_PROMO]")),
-                    ("carstate:ramp_arm", lambda t: replace_once(t, CARSTATE_RAMP_ARM_OLD, CARSTATE_RAMP_ARM_NEW, "[IONIQ5N_V71_RAMP_ARM]")),
+                    ("carstate:ramp_arm", lambda t: replace_once(t, CARSTATE_RAMP_ARM_OLD, CARSTATE_RAMP_ARM_NEW, "[IONIQ5N_V792_RAMP_ARM]")),
                     ("carstate:lc5_sharp_only", lambda t: replace_once(t, CARSTATE_LC5_SHARP_OLD, CARSTATE_LC5_SHARP_NEW, "[IONIQ5N_V61_LC5_SHARP]")),
                     ("carstate:rear_15m_lr", lambda t: replace_once(t, CARSTATE_TBT_REAR_OLD, CARSTATE_TBT_REAR_NEW, "[IONIQ5N_V4_REAR_15M]")),
                 ],

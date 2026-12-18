@@ -1,9 +1,9 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-18 22:15 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.9"` (`apply_patch.py`, SHA-256 `cda0f82bb7b266040218e4c5bc0ce8d32c1ce67e4793772906e659cb6dd81381`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.1.208` 최신 `carrot-wip` `562c031` 리베이스 적용)
-- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`562c031`, `d5727364` +17커밋)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 해시 검증형 고속 부팅 (`49초 → 18초`, `-31초` 실측)** + **`v7.7` S-커브 곡률 필터 & `tanh` 비선형 마찰** + **`v7.8` 클러스터 레이더 최대 표시 거리(`60 m`)** + **`v7.8.1` Carbon 감사 수정** + **`v7.9` `562c031` 리베이스 (`controlsd.py` `parallax` 앵커 정합)**
-- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 감사 `CONFIRM`** (`v7.5` 본감사 + `v7.6` 델타 감사 + **`v7.8.1` 델타 재감사 모두 `0 Critical / 0 Major / 0 Minor`**, SHA-256 `b6254a5b...` 일치, `--check` `95/95 already` + `patch_pull.js ok`, `PATCHED_REL_FILES` 27/27 + `REVERT_EXTRA_REL_FILES` 3/3 = 28파일 100% 커버 & 격리 `--revert` 라운드트립 통과, `is_prebuilt() == False` 보존, `LOAD_GLOBAL` 미해결 `0`건, `PATCH_EXP` 24개 전용 탭 격리, `test_settings_schema.py` `61/61` · `test_ccnc_cluster.py` `248/248` · `test_lateral_startup_control.py` `14/14` · `test_live_lateral_geometry.py` `7/7` · `test_controlsd_publish.py` `54/54` PASS, `NaN`/극한 `tau` 24/24 단조·`0.000` 오버슈트, `100 km/h` 포화 `0 ms` 언와인드)
+- **최종 갱신일**: 2026-12-18 23:35 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.9.2"` (`apply_patch.py`, SHA-256 `f31bb9ef8c6893a136358bd3b0be4b5e4441095a4246ac8dfa97f167c7e218de`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.1.208` 최신 `carrot-wip` `562c031` 적용)
+- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`562c031`, `d5727364` +17커밋)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 해시 검증형 고속 부팅 (`49초 → 18초`, `-31초` 실측)** + **`v7.7` S-커브 곡률 필터 & `tanh` 비선형 마찰** + **`v7.8` 클러스터 레이더 최대 표시 거리(`60 m`)** + **`v7.8.1` Carbon 감사 수정** + **`v7.9` `562c031` 리베이스** + **`v7.9.1` 시내 턴 게이트 조기화(`32m R / 35m L`)** + **`v7.9.2` 고속도로 본선 0x4DC 램프 오감속 억제**
+- **최종 감사 판정**: `v7.8.1`까지 **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 감사 `CONFIRM`** (`v7.5` 본감사 + `v7.6` 델타 + `v7.8.1` 델타 재감사 모두 `0 Critical / 0 Major / 0 Minor`). **`v7.9 + v7.9.1 + v7.9.2` 델타 감사 진행 중**.
 - **사용자 운영 선호**:
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
   - N16 v8 모델: 외장 장치(Jetson/eGPU) 전용이므로 패스 확정.
@@ -22,13 +22,34 @@
 | **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.1.208:7000`** (복구 포트 `:6999`, 이전 IP: `192.168.1.209`, `192.168.0.150`, `192.168.45.30`, `192.168.45.105`, `172.30.1.43`, `192.168.45.249`, `192.168.45.34`, `172.30.1.90` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
 | **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`562c031`** (Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
-| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.9`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
+| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.9.2`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
 | **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**27개** 파일 수정 + `web/js/patch_pull.js`, `95 ops`, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
 | **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v7.9`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v7.9.2`)
+
+### `v7.9.2` (2026-12-18 — 고속도로 본선 차선변경·원거리 NOO 시 `0x4DC` 램프 조기 감속 억제)
+- **원인 (12/18 야간 53분 실주행 `23:08:50` `vT=-1`, `23:12:46` `xD=1939 m`)**:
+  - 고속도로 본선(`LinkClass == 1`, `on_ramp == False`)에서 일반 우측 차선변경이나 `1.94 km` 전 NOO 사전 차선변경을 위해 우깜박이를 켤 때, `blinker_matches_exit`가 `in_ramp_zone`과 결합돼 아직 진입하지 않은 중간 진출 램프 `0x4DC` 곡률(`64~83 km/h`)을 조기 무장(`hda_ramp`)하던 현상.
+- **수정 (`carstate.py`, `CARSTATE_RAMP_ARM_NEW`, `[IONIQ5N_V792_RAMP_ARM]`)**:
+  - `_blinker_ok = blinker_matches_exit and (on_ramp or not (self.patchCanAtcEnable and self.patchCanRamp4dcEnable and link_class == 1 and ret.vehicleNaviTurnSource != 1 and not noo_exit_armed))` 추가 (업스트림 EV4 `on_ramp` 본선 보호와 동일 원칙).
+  - `noo_exit_armed` (`<= 600 m` NOO 분기), 실제 램프 진입(`on_ramp=True`), JC(`LinkClass=3`), EV4 `0x2A3`(`vehicleNaviTurnSource==1`), `tbt_matches_exit`, 기능 OFF 시에는 기존 동작 100% 유지.
+  - 진리표 10/10 PASS, `LOAD_GLOBAL` `1129/0`.
+
+### `v7.9.1` (`a0c6100`, 2026-12-18 — 시내 턴 게이트 조기화 + `PatchCanDistOffsetM` 연동 + 53분 야간 실주행 튜닝)
+- **53분 시내/고속 야간 실주행 테스트 (`22:31~23:24 KST`, `15,526`프레임 / `11,684` 인게이지, `608`이벤트, `commIssue=0`)**:
+  - **TBT/NOO 실차 검증**: 시내·고속도로 전 구간에서 자동 차선변경 및 분기 진입 정상 작동(`22:37:17`, `22:50:55`, `22:51:25`, `22:52:28` 무개입 NOO, `23:12:44` `1.94 km` NOO 분기, `23:16:52` BSD 대기 좌차선변경, `23:21:46` 우회전 포켓).
+  - **조기 `steerSaturated` 경고 원인 해소 (`22:43:18`, `aLA=2.08 m/s²`, `out=-1.0`)**: `CustomSteerDeltaUp=0`이 순정 `2 counts/10 ms` (`409` 도달 `2.05 s`)로 폴백되던 문제 확인 → `safety_hyundai_canfd.h:664–668` (`max_steer=512, max_rate_up=10, max_rt_delta=112/0.25s = 4.48 counts/frame`) 검증 후 **`CustomSteerDeltaUp=4`, `CustomSteerDeltaDown=4`** (`4×25=100 ≤ 112`) 적용 → 램프 횡가속 **`3.39~3.81 m/s²` (`sat=False` @ `3.81`)** 확보.
+  - **커브 안쪽 쏠림 교정 (`22:55 KST`)**: `DeltaUp=4` 이후 `LAF=3200~3450` + `SR=94`가 실제 `409` 토크(`3.81 m/s²`) 대비 과조향하던 현상 → **`LateralTorqueAccelFactor=3750`**, **`SteerRatioRate=98`**, **`LateralTorqueKpV=85`**, **`LatMpcSteeringRateCost=15`** 적용 후 `22:55~23:14` 고속/램프 `dLA ≈ aLA` 무개입 안정화.
+- **시내 늦은 턴 진입 수정 (`desire_helper.py`, `[IONIQ5N_V791_DH_PARAMS]`, `[IONIQ5N_V791_SAFE_GATE]`)**:
+  - 기존 `26.0 m` 게이트가 ADASIS 교차로 중심 노드(`30~40 m`) 대비 늦게 열려 직진 후 뒤늦게 꺾던 문제 해결:
+    - 우회전 게이트: **`max(32.0, v*1.8)`** (비전 플레어 상한 `46.0 m`)
+    - 좌회전 게이트: **`max(35.0, v*1.8)`** (비전 플레어 상한 `48.0 m`)
+    - `PatchCanDistOffsetM` 실시간 연동 (`±20.0 m` 클램프, 양수=조기 개시)
+    - 원거리 새 턴 점프 시(`_td_eff > 48.0` & `|steer| < 45°`) 잔류 `turn_direction` 초기화.
+  - `LOAD_GLOBAL` `596/0`.
 
 ### `v7.9` (2026-12-18 — 최신 `carrot-wip` `562c031` 리베이스(+17커밋) + vNavi TBT/NOO/ATC `rlog` 원인 조사 + 과속방지턱 튜닝)
 - **업스트림 `carrot-wip` 최신화 (`d5727364..562c031`, 17커밋)**:
@@ -232,22 +253,18 @@
 - **고속 직진 피드백 강성** `∂τ/∂δ_sw ∝ 1/sR`: `100 km/h`에서 **`-4.2%`**, `130 km/h`에서 **`-6.1%`** 감소 → 직진 안정성 소폭 향상.
 - **지속 커브 평형 조향각 요구량**: `+4~8%` 증가 → 현재 `CustomSR = 11.0`이 순정 스펙(`12.54`)보다 작아 생기던 고속 언더스티어 편향을 완화(`11.72 @130 km/h`, `11.88 @150 km/h`).
 
-### C. 실차 튜닝 스냅샷 (`172.30.1.90`, 2026-12-07 15:00 KST 기준)
-- **횡방향 토크·조향비 파라미터 (6개 미변경 보존 — 추가 주행 후 로그 분석으로 조정 예정)**:
-  - `LateralTorqueCustom = 1`, `LateralTorqueAccelFactor = 2500` (`2.50`), `LateralTorqueFriction = 0`
-  - `LateralTorqueKpV = 115` (`1.15`), `LateralTorqueKiV = 10` (`0.10`), `LateralTorqueKf = 100` (`1.00`), `LateralTorqueKd = 0`
-  - `CustomSteerMax = 409`, `CustomSteerDeltaUp = 3`, `CustomSteerDeltaDown = 5` (Panda TX 실제 한계 `max_steer=512, rate=10/10, max_rt_delta=112` 이내; 최악 `75~78 < 112`)
-  - `CustomSR = 110` (`11.0`), `SteerRatioRate = 100`, `SteerRatioHighSpeedRate = 108`
-  - `AutoCurveSpeedFactor = 75`, `AutoCurveSpeedLowerLimit = 45`, `VehicleNaviCurveSpeedFactor = 115`, `PatchCanNooForkMaxSpeed = 80`, `PatchCanNonHighwayCurve = 0`
-  - `NNFF = 1` (실동작 OFF), `NNFFLite = 0`
-- **종방향·회전 부드러운 감속 파라미터 (17개 — 2026-12-07 Carbon 감사 반영 실차 적용 완료)**:
-  - `00000485`~`0000048b`의 15건 급브레이크(`-2.44 ~ -4.21 m/s²`) 중 14건이 `LongitudinalPersonality=0 (G1, jerk_factor=0.5, TF=0.70s)` + `LeadAccelResponseTF1=5` (최대응답 테스트 모드: `A_CHANGE_COST 200→10`, `J_EGO_COST 20→1.5` 붕괴!) + `StopDistanceCarrot=430` + `MyDrivingModeAuto=0` 복합 원인으로 규명되어 아래와 같이 적용 완료:
-  - `AutoNaviSpeedDecelRate = 80` (`120 → 80`, `0.80 m/s²`), `AutoTurnControlSpeedTurn = 20` (`25 → 20 km/h`), `AutoTurnControlTurnEnd = 4` *(유지: `safe_sec=2.0 s` 합산 시 `33.3 m`에서 20 km/h 도달)*
-  - `LongitudinalPersonality = 1` (`0 G1 → 1 G2 표준`), `TFollowGap1 = 110` (`70 → 110`), `TFollowGap2 = 125` (`95 → 125`), `TFollowDecelBoost = 30` (`0 → 30%`)
-  - `TrafficStopDistanceAdjust = 0` (`-150 → 0`, E2E 정지선 감속 활주로 `+1.50 m` 확보), `AChangeCostStarting = 30` (`0 → 30`, 정지 출발만 영향)
-  - `LeadAccelResponse = 2` (`3 → 2`), `LeadAccelResponseTF1 = 2` (`5 → 2`), `LeadAccelResponseTF2 = 2` (`3 → 2`)
-  - `MyDrivingModeAuto = 1` (`0 → 1`, 일반↔안전 자동 전환), `StopDistanceCarrot = 550` (`430 → 550`, `5.50 m`)
-  - `CruiseMaxVals0 / 1 / 2 = 160 / 160 / 130` (`190 / 190 / 150 → 160 / 160 / 130`)
+### C. 실차 튜닝 스냅샷 (`192.168.1.208`, 2026-12-18 23:24 KST — 53분 야간 실주행 최종 확정)
+| 구분 | 확정 파라미터 (`/data/params/d`) | 비고 |
+| :--- | :--- | :--- |
+| **토크 한계/변화율** | `CustomSteerMax=409`, `CustomSteerDeltaUp=4`, `CustomSteerDeltaDown=4` | Panda TX 한계 `112/0.25s` 이내(`100 ≤ 112`), `3.81 m/s²` `sat=False` |
+| **횡방향 토크** | `LateralTorqueAccelFactor=3750`, `LateralTorqueKpV=85`, `LateralTorqueFriction=20` | `409` 스케일 실측 `dLA ≈ aLA` 정합, 안쪽 쏠림 제거 |
+| **조향비 / MPC** | `SteerRatioRate=98`, `LatSmoothSec=13`, `LatMpcSteeringRateCost=15`, `LatMpcAccelCost=80`, `LatMpcPathCost=240`, `LatMpcJerkCost=3` | 고속 직진 안정 + 램프 무개입 |
+| **레인/커브 속도** | `UseLaneLineSpeed=30`, `UseLaneLineCurveSpeed=35`, `AutoCurveSpeedFactor=85`, `VehicleNaviCurveSpeedFactor=105` | 커브 여유 확보 |
+| **ATC / 내비 감속** | `AutoTurnControlSpeedTurn=20`, `AutoTurnControlTurnEnd=3`, `AutoNaviSpeedCtrlEnd=10`, `AutoNaviSpeedDecelRate=60`, `AutoNaviSpeedBumpEndDistance=600`, `AutoNaviSpeedBumpTime=1` | 카메라 조기 감속 + 방지턱 빠른 탈출 |
+| **vNavi TBT / NOO** | `VehicleNaviAtcSeparateSettings=false`, `VehicleNaviAtcRightLaneChange=2000`, `AutoTurnControlRightLaneChange=2000` | 순정 CAN 2 km NOO / TBT 활성 |
+| **개인 패치 핵심** | `PatchCanDistOffsetM=0`, `PatchCanSmoothSteerCurve=1`, `PatchCanTanhFrictionScale=25`, `PatchCanClusterRadarMaxDist=60`, `PatchCanRamp4dcEnable=true` | `PATCH_EXP` 24개 전용 탭 |
+
+*(이전 2026-12-07 `172.30.1.90` 스냅샷 참고: `LAF=2500, KpV=115, SR=11.0`은 12/08 기본값 초기화 및 12/18 실주행으로 위 값으로 대체됨. `LongitudinalPersonality=1`, `TFollowGap1=110`, `TFollowGap2=125`, `LeadAccelResponse=2`, `StopDistanceCarrot=400~550` 등 종방향 기본 원칙 유지.)*
 - **핵심 제어이론 메모 (다음 주행 테스트 후 검토)**:
   - **`LateralTorqueFriction = 0` (또는 `≤ 20`) 유지 필수**: `00000484--15`에서 `LateralTorqueCustom=0` (`friction=0.097`)이 `CustomSteerMax=409` 배율과 맞물려 2.0 Hz 고속 범프 좌우 진동을 유발했던 직접 원인.
   - **`CustomSteerMax = 409` 스케일 효과 (`M5`)**: 순정 CAN-FD `STEER_MAX = 270` 대비 물리 토크 `1.515×` 증폭. `LAF=2500` + `KpV=115` + `CustomSR=11.0` 조합은 순정(`3.17`, `270`, `12.54`) 대비 실효 P `2.21×` / FF `1.92×` / 각도루프 `2.36~2.52×`. 주행 중 고속 미세 진동·과민감이 느껴지면 **`KpV 115 → 100~105`** 또는 **`LAF 2500 → 2800~3000`** 완화, 또는 `LateralTorqueCustom=0`으로 1~2회 고속 주행해 `409` 스케일 기준 `liveTorqueParameters.latAccelFactorFiltered` 재학습 + rlog PSD(`1.5~3 Hz`) 확인 권장.
@@ -263,10 +280,9 @@
 
 ---
 
-## 5. 다음 주행 테스트 체크리스트 (`carrot-wip` `d5727364` + `v7.5` 실차 검증용)
+## 5. 다음 주행 테스트 체크리스트 (`carrot-wip` `562c031` + `v7.9.2` 실차 검증용)
 
-1. **재부팅 후 Python `carrot-wip` 기동 & 당근웹 확인**: 재부팅 후 `:7000/api/settings`에서 `PATCH_EXP` (`패치(실험)`) 탭 21개 항목 정상 노출 및 `commIssue = 0` 확인.
-2. **순정 CAN ADASIS v2 시내 90° 회전 & 저속 수동 급회전 (`PatchCanLowSpeedManualTurn=1`)**: `85~110 m` 외측 차로 조기 턴 깜박이, `>50 m` 전용 회전 포켓 점선 언래치(`0.30 s`), `<30 km/h >=45°` 수동 깜박이 급회전 시 회전 중 풀림 없음 확인.
-3. **고속도로 IC/JC `2,000 m` (램프 `1,000 m`) Pure-CAN NOO & `0x4DC` 램프 곡률**: `LinkClass=1/2`에서 데드락 없이 SPAS 자동 깜박이·차선변경 진입, `0x4DC` 램프 감속 및 `PatchCanNooForkMaxSpeed=80` 정상 동작(`0x4C1` 제거 후 회귀 없음) 확인.
-4. **대칭 좌/우 5-Gate TBT · 자동 추월 · `mici` Clean HUD**: 좌/우 `"좌/우 · TBT 차선 · 준비 / 좌측·우측 BSD 감지"` 문구, `PatchCanCleanMiciHud=1` 비중첩 레이아웃, `0x362` 청색 버스차선(`30`) 및 클러스터 점선·레이더 보강 확인.
-5. **주행 체감 점검**: `PatchCanNonHighwayCurve=0` 유지로 국도 직선 오감속 0건 확인, 필요 시 `"패치(실험)"` 탭에서 `PatchCanAutoOvertakeEnable`·`PatchCanLowSpeedManualTurn`·`SteerRatioHighSpeedRate`를 즉시 ON/OFF·수치 조절.
+1. **재부팅 후 `v7.9.1` + `v7.9.2` 로드 확인**: `:7000/api/settings` `PATCH_EXP` 24개 항목 노출, `commIssue = 0`, 고속 부팅 스탬프 유지 확인.
+2. **`v7.9.1` 시내 90° 회전 진입 타이밍 (`32 m R / 35 m L`, `PatchCanDistOffsetM=0`)**: 교차로 직진 후 늦은 꺾임 해소 여부 확인; 약간 빠르거나 늦으면 `PATCH_EXP`에서 `PatchCanDistOffsetM`을 `±2~5 m` 실시간 조절.
+3. **`v7.9.2` 고속도로 본선 `0x4DC` 램프 오감속 억제**: `LinkClass=1` 본선에서 우측 차선변경 또는 `1.9 km` 전 NOO 사전 차선변경 시 불필요한 `64~83 km/h` `hda_ramp` 감속이 사라졌는지, 실제 `<= 600 m` NOO 분기·램프 진입 시 감속이 정상 작동하는지 확인.
+4. **횡방향 토크 안정성 (`DeltaUp/Down=4`, `LAF=3750`, `SR=98`, `KpV=85`, `SteerRateCost=15`)**: 급램프 `steerSaturated` 미발생 및 코너 안쪽 쏠림/직선 미세조향 재발 여부 확인.
