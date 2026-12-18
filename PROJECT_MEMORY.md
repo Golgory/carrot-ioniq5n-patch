@@ -1,9 +1,9 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-18 23:35 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.9.2"` (`apply_patch.py`, SHA-256 `5d3ccfb87160af7b71412eb262861a6d90f669522dacb11a4d61f7d89ca0d259`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.1.208` 최신 `carrot-wip` `562c031` 적용)
+- **최종 갱신일**: 2026-12-19 00:24 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.9.2"` (`apply_patch.py`, 커밋 `08f57b8`, SHA-256 `5d3ccfb87160af7b71412eb262861a6d90f669522dacb11a4d61f7d89ca0d259`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 최신 `carrot-wip` `562c031` 적용)
 - **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`562c031`, `d5727364` +17커밋)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 해시 검증형 고속 부팅 (`49초 → 18초`, `-31초` 실측)** + **`v7.7` S-커브 곡률 필터 & `tanh` 비선형 마찰** + **`v7.8` 클러스터 레이더 최대 표시 거리(`60 m`)** + **`v7.8.1` Carbon 감사 수정** + **`v7.9` `562c031` 리베이스** + **`v7.9.1` 시내 턴 게이트 조기화(`32m R / 35m L`)** + **`v7.9.2` 고속도로 본선 0x4DC 램프 오감속 억제**
-- **최종 감사 판정**: `v7.8.1`까지 **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 감사 `CONFIRM`** (`v7.5` 본감사 + `v7.6` 델타 + `v7.8.1` 델타 재감사 모두 `0 Critical / 0 Major / 0 Minor`). **`v7.9 + v7.9.1 + v7.9.2` 델타 감사 진행 중**.
+- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 델타 감사 1차 `CONFIRM`** (`v7.9 + v7.9.1 + v7.9.2`, **`0 Critical / 0 Major / 0 Minor / 3 Info`**, `v7.5`·`v7.6`·`v7.8.1` 연속 `CONFIRM`). SHA-256 `5d3ccfb8...` 일치, `--check` `95/95 already` + `patch_pull.js ok`, 격리 27파일 라운드트립 바이트 일치·멱등, `LOAD_GLOBAL` 미해결 `0`건, 단위 테스트 `controlsd` `75/75` · `navi` `532/532` · `settings_schema` `63/63` (총 `670/670` PASS), Panda TX 한계(`409 ≤ 512`, `4×25=100 ≤ 112`), `PATCH_EXP=24` 중복 `0`건 검증 완료.
 - **사용자 운영 선호**:
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
   - N16 v8 모델: 외장 장치(Jetson/eGPU) 전용이므로 패스 확정.
@@ -19,7 +19,7 @@
 | 항목 | 상세 정보 |
 | :--- | :--- |
 | **차량** | 2024 현대 아이오닉 5 N (`HYUNDAI_IONIQ_5_N`, ccNC CAN-FD, HDA II, `hyundai_m` 하네스) |
-| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.1.208:7000`** (복구 포트 `:6999`, 이전 IP: `192.168.1.209`, `192.168.0.150`, `192.168.45.30`, `192.168.45.105`, `172.30.1.43`, `192.168.45.249`, `192.168.45.34`, `172.30.1.90` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
+| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`172.30.1.44:7000`** (홈 Wi-Fi) / **`192.168.1.208:7000`** (SL 핫스팟, 복구 포트 `:6999` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
 | **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`562c031`** (Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
 | **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.9.2`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
@@ -33,10 +33,10 @@
 ### `v7.9.2` (2026-12-18 — 고속도로 본선 차선변경·원거리 NOO 시 `0x4DC` 램프 조기 감속 억제)
 - **원인 (12/18 야간 53분 실주행 `23:08:50` `vT=-1`, `23:12:46` `xD=1939 m`)**:
   - 고속도로 본선(`LinkClass == 1`, `on_ramp == False`)에서 일반 우측 차선변경이나 `1.94 km` 전 NOO 사전 차선변경을 위해 우깜박이를 켤 때, `blinker_matches_exit`가 `in_ramp_zone`과 결합돼 아직 진입하지 않은 중간 진출 램프 `0x4DC` 곡률(`64~83 km/h`)을 조기 무장(`hda_ramp`)하던 현상.
-- **수정 (`carstate.py`, `CARSTATE_RAMP_ARM_NEW`, `[IONIQ5N_V792_RAMP_ARM]`)**:
-  - `_blinker_ok = blinker_matches_exit and (on_ramp or not (self.patchCanAtcEnable and self.patchCanRamp4dcEnable and link_class == 1 and ret.vehicleNaviTurnSource != 1 and not noo_exit_armed))` 추가 (업스트림 EV4 `on_ramp` 본선 보호와 동일 원칙).
-  - `noo_exit_armed` (`<= 600 m` NOO 분기), 실제 램프 진입(`on_ramp=True`), JC(`LinkClass=3`), EV4 `0x2A3`(`vehicleNaviTurnSource==1`), `tbt_matches_exit`, 기능 OFF 시에는 기존 동작 100% 유지.
-  - 진리표 10/10 PASS, `LOAD_GLOBAL` `1129/0`.
+- **수정 (`carstate.py`, `CARSTATE_RAMP_ARM_NEW`, `[IONIQ5N_V792_RAMP_ARM]`, 커밋 `08f57b8`)**:
+  - `_is_i5n_mainline`(`CAR.HYUNDAI_IONIQ_5_N` 전용, `link_class == 1`, `_turn_src != 1`, `not noo_exit_armed`) 및 `_blinker_ok` 추가(업스트림 EV4 `on_ramp` 본선 보호와 동일 원칙), `_turn_src = int(getattr(ret, "vehicleNaviTurnSource", 0))`로 `SimpleNamespace` 테스트 픽스처 호환 확보.
+  - `noo_exit_armed` (`<= 600 m` NOO 분기), 실제 램프 진입(`on_ramp=True`), JC(`LinkClass=3`), EV4 `0x2A3`(`_turn_src==1`), GV80 `0x4B0`/I5PE, `tbt_matches_exit`, 기능 OFF 시 기존 동작 100% 유지.
+  - **Carbon `high` 1차 `CONFIRM` (`0C/0M/0m/3I`)**: `test_genesis_gv80_pe` `5/5`, `test_common_navi_tbt` `24/24`, `test_ev4_navi` `170/170`, `test_vehicle_navi_curve_junction` `116/116`, `test_vehicle_navi_adasis_turn` `217/217` (`532/532`), `controlsd` `75/75`, `test_settings_schema` `63/63`, 적대적 프로브 11/11 PASS, `LOAD_GLOBAL` `1109/0`.
 
 ### `v7.9.1` (`a0c6100`, 2026-12-18 — 시내 턴 게이트 조기화 + `PatchCanDistOffsetM` 연동 + 53분 야간 실주행 튜닝)
 - **53분 시내/고속 야간 실주행 테스트 (`22:31~23:24 KST`, `15,526`프레임 / `11,684` 인게이지, `608`이벤트, `commIssue=0`)**:
