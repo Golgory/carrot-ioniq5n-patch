@@ -313,7 +313,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.18-ioniq5n-v7.6"
+PATCH_VERSION = "2026.12.18-ioniq5n-v7.7"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -346,6 +346,7 @@ PATCHED_REL_FILES = [
     "tools/jetlink/blink_source.py",
     "tools/jetlink/blink_display.py",
     "openpilot/selfdrive/controls/lib/steer_ratio.py",
+    "openpilot/selfdrive/controls/lib/latcontrol_torque.py",
     "openpilot/selfdrive/controls/controlsd.py",
     "openpilot/selfdrive/ui/mici/onroad/hud_renderer.py",
     "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",
@@ -398,6 +399,8 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanNonHighwayCurve", {PERSISTENT, BOOL, "0"}},
     {"PatchCanDistOffsetM", {PERSISTENT, INT, "0"}},
     {"SteerRatioHighSpeedRate", {PERSISTENT, INT, "100"}},
+    {"PatchCanSmoothSteerCurve", {PERSISTENT, INT, "1"}},
+    {"PatchCanTanhFrictionScale", {PERSISTENT, INT, "25"}},
     {"PatchCanClusterDashedLine", {PERSISTENT, BOOL, "1"}},
     {"PatchCanClusterRadarObjects", {PERSISTENT, INT, "1"}},
     {"PatchCanCleanMiciHud", {PERSISTENT, BOOL, "1"}},"""
@@ -489,6 +492,8 @@ PATCH_MENU_CATEGORY = {
                         "PatchCanNonHighwayCurve",
                         "PatchCanDistOffsetM",
                         "SteerRatioHighSpeedRate",
+                        "PatchCanSmoothSteerCurve",
+                        "PatchCanTanhFrictionScale",
                         "PatchCanClusterDashedLine",
                         "PatchCanClusterRadarObjects",
                         "PatchCanCleanMiciHud",
@@ -588,6 +593,33 @@ PATCH_SETTING_PARAMS = [
         "cdescr": "从 40km/h 到 150km/h 线性应用 SR 倍率\n(100: 无变化，例: 120 → 95km/h 1.1倍，150km/h 1.2倍)",
         "min": 50, "max": 150, "default": 100, "unit": 1,
         "display_unit": "percent",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanSmoothSteerCurve",
+        "title": "조향 S-커브(2차 임계감쇠) 곡률 필터",
+        "descr": "선형 1차 곡률 필터 대신 시작·끝 기울기가 0인 2차 임계감쇠(ζ=1.0, 오버슈트 0%) S-커브 필터 적용 (0: OFF 순정, 1: 표준 S-커브, 2: 강한 S-커브, 재부팅 없이 0.5초 내 반영)",
+        "etitle": "S-Curve Critically Damped Steer Filter",
+        "edescr": "Replaces the 1st-order curvature filter with a critically damped (zeta=1.0, 0% overshoot) 2nd-order S-curve filter for organic wheel motion (0: OFF, 1: Standard, 2: Strong). Applies live.",
+        "ctitle": "S曲线二阶临界阻尼转向滤波",
+        "cdescr": "用二阶临界阻尼(无超调)S曲线滤波替代一阶滤波，使方向盘转动更柔和自然(0: 关, 1: 标准, 2: 强)。实时生效。",
+        "min": 0, "max": 2, "default": 1, "unit": 1, "control": "select",
+        "options": {
+            "ko": ["OFF (순정 1차 필터)", "표준 S-커브 (권장)", "강한 S-커브 (부드러움 우선)"],
+            "en": ["OFF (Stock 1st-order)", "Standard S-Curve (Rec)", "Strong S-Curve (Soft)"],
+            "zh": ["OFF (原版一阶)", "标准S曲线 (推荐)", "强S曲线 (柔和)"],
+        },
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanTanhFrictionScale",
+        "title": "직선 미세조향 억제 tanh 비선형 마찰(25)",
+        "descr": "0점 부근 직선 마찰·오차 램프를 C∞ tanh S-커브와 소프트 데드존으로 대체해 직선 미세조향 및 0점 스냅 완화 (0: OFF 순정, 기본 25=0.25m/s², 클수록 0점 부근이 더 부드러움)",
+        "etitle": "Tanh Nonlinear Friction & Center Softening",
+        "edescr": "Replaces the linear zero-crossing friction ramp with a smooth tanh S-curve and soft micro-deadzone (x0.01 m/s^2, 0: OFF, default 25 = 0.25 m/s^2) to eliminate straight-road micro-steering.",
+        "ctitle": "直行微调抑制 tanh 非线性摩擦",
+        "cdescr": "用平滑tanh S曲线与软死区替代零点线性摩擦斜坡，消除直行微调与顿挫(0: 关, 默认25=0.25m/s²)。",
+        "min": 0, "max": 100, "default": 25, "unit": 5,
     },
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
@@ -3631,6 +3663,114 @@ CONTROLSD_SR_NEW = """    try:  # [IONIQ5N_V47_CONTROLSD_SR]
                                            _hs_sr_rate,
                                            float(getattr(CS, "vEgo", 0.0)))"""
 
+# ---------------------------------------------------------------------------
+# 18b. v7.7 Organic S-Curve Curvature Filter (controlsd.py) & Tanh Nonlinear Friction (latcontrol_torque.py)
+# ---------------------------------------------------------------------------
+CONTROLSD_SCURVE_INIT_ANCHOR = "    self.carrot_controls = CarrotControls(self.CP)"
+CONTROLSD_SCURVE_INIT_ADD = """    self._scurve_curv = 0.0  # [IONIQ5N_V77_SCURVE_INIT]
+    self._scurve_curv_rate = 0.0
+    self._scurve_mode = 0
+    self._scurve_prev_lanefull = None
+    self._scurve_param_cnt = 0"""
+
+CONTROLSD_SCURVE_FN_OLD = """    def smooth_value(val, prev_val, tau):
+      alpha = 1 - np.exp(-DT_CTRL / tau) if tau > 0 else 1
+      return alpha * val + (1 - alpha) * prev_val
+
+    if not CC.latActive:
+      new_desired_curvature = self.curvature
+    elif self.is_vw_meb:"""
+CONTROLSD_SCURVE_FN_NEW = """    def smooth_value(val, prev_val, tau):
+      alpha = 1 - np.exp(-DT_CTRL / tau) if tau > 0 else 1
+      return alpha * val + (1 - alpha) * prev_val
+
+    # [IONIQ5N_V77_SCURVE_FN] 2nd-order critically damped (zeta=1.0, 0% overshoot) S-curve filter
+    self._scurve_param_cnt -= 1
+    if self._scurve_param_cnt <= 0:
+      self._scurve_param_cnt = 50
+      try:
+        _new_sc = int(self.params.get_int("PatchCanSmoothSteerCurve"))
+        _new_sc = 0 if _new_sc < 0 else (2 if _new_sc > 2 else _new_sc)
+      except Exception:
+        _new_sc = 0
+      if _new_sc != self._scurve_mode:
+        self._scurve_curv = float(self.desired_curvature)
+        self._scurve_curv_rate = 0.0
+        self._scurve_mode = _new_sc
+    if self._scurve_prev_lanefull != self.lanefull_mode_enabled:
+      self._scurve_curv = float(self.desired_curvature)
+      self._scurve_curv_rate = 0.0
+      self._scurve_prev_lanefull = self.lanefull_mode_enabled
+
+    def smooth_scurve(target, prev_val, tau, mode):
+      if mode <= 0:
+        out = smooth_value(target, prev_val, tau)
+        self._scurve_curv = float(out)
+        self._scurve_curv_rate = 0.0
+        return out
+      eff_tau = max(float(tau), 0.05 if mode == 1 else 0.06)
+      omega = (2.0 if mode == 1 else 1.5) / eff_tau
+      if omega * DT_CTRL > 1.0:
+        omega = 1.0 / DT_CTRL
+      x = self._scurve_curv if math.isfinite(self._scurve_curv) else float(prev_val)
+      v = self._scurve_curv_rate if math.isfinite(self._scurve_curv_rate) else 0.0
+      t_val = float(target) if math.isfinite(target) else x
+      a = omega * omega * (t_val - x) - 2.0 * omega * v
+      v = v + a * DT_CTRL
+      x = x + v * DT_CTRL
+      self._scurve_curv = x
+      self._scurve_curv_rate = v
+      return x
+
+    if not CC.latActive:
+      new_desired_curvature = self.curvature
+      self._scurve_curv = float(self.curvature)
+      self._scurve_curv_rate = 0.0
+    elif self.is_vw_meb:"""
+
+CONTROLSD_SCURVE_USE_OLD = """        new_desired_curvature = smooth_value(curvature, self.desired_curvature, lat_smooth_seconds)
+    else:
+      target_curvature = model_v2.action.desiredCurvature
+      laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
+      new_desired_curvature = smooth_value(target_curvature, self.desired_curvature, laneless_tau)"""
+CONTROLSD_SCURVE_USE_NEW = """        new_desired_curvature = smooth_scurve(curvature, self.desired_curvature, lat_smooth_seconds, self._scurve_mode)  # [IONIQ5N_V77_SCURVE_USE]
+    else:
+      target_curvature = model_v2.action.desiredCurvature
+      laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
+      _ll_tau = max(laneless_tau, 0.08) if self._scurve_mode > 0 else laneless_tau
+      new_desired_curvature = smooth_scurve(target_curvature, self.desired_curvature, _ll_tau, self._scurve_mode)"""
+
+LATTORQUE_INIT_ANCHOR = "    self.friction_default = self.torque_params.friction"
+LATTORQUE_INIT_ADD = "    self._tanh_fric_scale = 0.0  # [IONIQ5N_V77_TANH_INIT]"
+
+LATTORQUE_PARAM_ANCHOR = "      self.lateralTorqueCustom = lateralTorqueCustom"
+LATTORQUE_PARAM_ADD = """      try:  # [IONIQ5N_V77_TANH_PARAM]
+        _tfs = int(self.params.get_int("PatchCanTanhFrictionScale"))
+        self._tanh_fric_scale = max(0.0, min(1.0, _tfs * 0.01))
+      except Exception:
+        self._tanh_fric_scale = 0.0"""
+
+LATTORQUE_FF_OLD = """        ff = self.torque_from_lateral_accel(LatControlInputs(gravity_adjusted_lateral_accel, roll_compensation, CS.vEgo, CS.aEgo), self.torque_params,
+                                            friction_input, lateral_accel_deadzone, friction_compensation=True,
+                                            gravity_adjusted=True)"""
+LATTORQUE_FF_NEW = """        if getattr(self, "_tanh_fric_scale", 0.0) > 0.0:  # [IONIQ5N_V77_TANH_FF]
+          ff = self.torque_from_lateral_accel(LatControlInputs(gravity_adjusted_lateral_accel, roll_compensation, CS.vEgo, CS.aEgo), self.torque_params,
+                                              0.0, 0.0, friction_compensation=False,
+                                              gravity_adjusted=True)
+          _e = float(friction_input) if math.isfinite(friction_input) else 0.0
+          _s = self._tanh_fric_scale
+          _dz = max(float(lateral_accel_deadzone), 0.03)
+          _em = abs(_e)
+          _soft_gate = (_em * _em) / (_em * _em + _dz * _dz)
+          ff += float(self.torque_params.friction) * math.tanh(_e / _s) * _soft_gate
+          # Soft center attenuation on tiny straight-road P-error noise (|e| < 0.04 m/s^2)
+          _pe_gate = (_em * _em) / (_em * _em + 0.0016)
+          pid_log.error = float(pid_log.error * (0.35 + 0.65 * _pe_gate))
+        else:
+          ff = self.torque_from_lateral_accel(LatControlInputs(gravity_adjusted_lateral_accel, roll_compensation, CS.vEgo, CS.aEgo), self.torque_params,
+                                              friction_input, lateral_accel_deadzone, friction_compensation=True,
+                                              gravity_adjusted=True)"""
+
 
 # ---------------------------------------------------------------------------
 # 19. launch_chffrplus.sh (v7.6 Hash-Guarded Fast-Boot Optimization)
@@ -3922,7 +4062,7 @@ def patch_params_keys(text: str) -> tuple[str, str]:
     kept = [ln for ln in lines if not any(k in ln for k in obsolete)]
     pruned = len(kept) != len(lines)
     cur = "".join(kept)
-    out, st = insert_after(cur, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanLowSpeedManualTurn"')
+    out, st = insert_after(cur, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanTanhFrictionScale"')
     if pruned and st == "already":
         st = "applied"
     return out, st
@@ -4114,8 +4254,21 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 [("steer_ratio:high_speed_rate", lambda t: replace_whole(t, STEER_RATIO_FULL, "[IONIQ5N_V47_HS_SR]"))],
             ),
             (
+                repo / "openpilot/selfdrive/controls/lib/latcontrol_torque.py",
+                [
+                    ("lattorque:tanh_init", lambda t: insert_after(t, LATTORQUE_INIT_ANCHOR, LATTORQUE_INIT_ADD, "[IONIQ5N_V77_TANH_INIT]")),
+                    ("lattorque:tanh_param", lambda t: insert_after(t, LATTORQUE_PARAM_ANCHOR, LATTORQUE_PARAM_ADD, "[IONIQ5N_V77_TANH_PARAM]")),
+                    ("lattorque:tanh_ff", lambda t: replace_once(t, LATTORQUE_FF_OLD, LATTORQUE_FF_NEW, "[IONIQ5N_V77_TANH_FF]")),
+                ],
+            ),
+            (
                 repo / "openpilot/selfdrive/controls/controlsd.py",
-                [("controlsd:high_speed_sr", lambda t: replace_once(t, CONTROLSD_SR_OLD, CONTROLSD_SR_NEW, "[IONIQ5N_V47_CONTROLSD_SR]"))],
+                [
+                    ("controlsd:high_speed_sr", lambda t: replace_once(t, CONTROLSD_SR_OLD, CONTROLSD_SR_NEW, "[IONIQ5N_V47_CONTROLSD_SR]")),
+                    ("controlsd:scurve_init", lambda t: insert_after(t, CONTROLSD_SCURVE_INIT_ANCHOR, CONTROLSD_SCURVE_INIT_ADD, "[IONIQ5N_V77_SCURVE_INIT]")),
+                    ("controlsd:scurve_fn", lambda t: replace_once(t, CONTROLSD_SCURVE_FN_OLD, CONTROLSD_SCURVE_FN_NEW, "[IONIQ5N_V77_SCURVE_FN]")),
+                    ("controlsd:scurve_use", lambda t: replace_once(t, CONTROLSD_SCURVE_USE_OLD, CONTROLSD_SCURVE_USE_NEW, "[IONIQ5N_V77_SCURVE_USE]")),
+                ],
             ),
             (
                 repo / "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",

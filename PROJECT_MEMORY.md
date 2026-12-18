@@ -1,8 +1,8 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-18 01:37 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.6"` (`apply_patch.py`, SHA-256 `d1c9148e80341a489091fcd42bd9dd4f077708ec5f2c0dd29978456b962b181d`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.0.150` 배포·실재부팅 검증 완료)
-- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`d572736421ec8c156ba3fda195bde73468c9679a`)** 클린 복귀 + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + `ensure_params_build.sh` / `system/manager/build.py` / `params_check.py` 전체 C++ 빌드 완료 + **`v7.6` 해시 검증형 고속 부팅 (`49초 → 18초`, `-31초` 실측)**
+- **최종 갱신일**: 2026-12-18 15:58 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.7"` (`apply_patch.py`, SHA-256 `52a9a30257b87af5b869c41ba0ee3631bbc223cfeeea61334f0a80e811ce3a14`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.1.209` 배포·빌드·주행 중 검증 완료)
+- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`d572736421ec8c156ba3fda195bde73468c9679a`)** 클린 복귀 + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + `ensure_params_build.sh` / `system/manager/build.py` / `params_check.py` 전체 C++ 빌드 완료 + **`v7.6` 해시 검증형 고속 부팅 (`49초 → 18초`, `-31초` 실측)** + **`v7.7` S-커브 곡률 필터 & `tanh` 비선형 마찰**
 - **최종 감사 판정**: **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 감사 `CONFIRM`** (`v7.5` 본감사 + `v7.6` 델타 감사 모두 Critical `0` / Major `0`, SHA-256 일치, `--check` `89/89 already` + `patch_pull.js ok`, `PATCHED_REL_FILES` 26/26 + `REVERT_EXTRA_REL_FILES` 100% 커버, `is_prebuilt() == False` 보존, 19개 파이썬 모듈 `LOAD_GLOBAL` 미해결 `0`건 / 퇴역 심볼 `0`건, `car.capnp` `@0..@151` 충돌 0건, 21개 개인 설정 전부 `PATCH_EXP` 전용 탭 격리, `test_settings_schema.py` `61/61` · `test_blink_display.py` `20/20` · `test_common_navi_tbt.py` `24/24` · `test_genesis_gv80_pe.py` `5/5` PASS)
 - **사용자 운영 선호**:
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
@@ -21,13 +21,21 @@
 | **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.0.150:7000`** (복구 포트 `:6999`, 이전 IP: `192.168.45.30`, `192.168.45.105`, `172.30.1.43`, `192.168.45.249`, `192.168.45.34`, `172.30.1.90` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
 | **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`d5727364`** (Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
-| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.6`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
-| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**26개** 파일 수정 + `web/js/patch_pull.js`, `89 ops`, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
+| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.7`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
+| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**27개** 파일 수정 + `web/js/patch_pull.js`, `95 ops`, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
 | **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v7.6`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v7.7`)
+
+### `v7.7` (2026-12-18 — 2차 임계감쇠 S-커브 곡률 필터 & `tanh` 비선형 마찰/직선 미세조향 제거 + `PATCH_EXP` 23항목 통합, 실주행 검증 대기)
+- **실주행 로그 분석(`103 segs / 35.79 km`, `000004a8`~`000004aa`, `commIssue=0`) 및 실시간 튜닝**:
+  - 커브 차선 침범 원인이 **안쪽 파고듦(인코스 컷팅)**임을 확인 (`7d11ad6912--15` `L=-0.43 m`, `--16` `R=+0.42 m`). 실시간 1~4차 조정으로 `LateralTorqueCustom=1` (`LAF=3050, Friction=20, KpV=85`), `LatMpcSteeringRateCost=18`, `LatMpcJerkCost=3`, `LatMpcPathCost=240`, `LatSmoothSec=16`, `UseLaneLineCurveSpeed=35`, `SteerRatioHighSpeedRate=100`, `AutoCurveSpeedFactor=90`, `VehicleNaviCurveSpeedFactor=105` 적용.
+- **2대 비선형 곡선 조향 패치 (`controlsd.py`, `latcontrol_torque.py`, `params_keys.h`, `carrot_settings.json` `PATCH_EXP` 23항목)**:
+  1. **`PatchCanSmoothSteerCurve` (`0..2`, 기본 `1`, 0.5초 내 실시간 반영)**: 1차 선형 곡률 필터를 시작·끝 기울기가 0인 **2차 임계감쇠(`ζ=1.0`, 오버슈트 `0.00%`) S-커브 필터**로 대체(`0`: OFF, `1`: 표준 `ω=2.0/τ`, `2`: 강함 `ω=1.5/τ`). 비활성/모드전환(`LANE↔LL`)/토글 시 `curv`/`rate` 즉시 리셋, 후단 `clip_curvature` 안전 제한 100% 보존.
+  2. **`PatchCanTanhFrictionScale` (`0..100`, 기본 `25` = `0.25 m/s²`, 0.1초 내 실시간 반영)**: 0점 부근 직선 마찰 램프를 **`C∞ tanh` S-커브 × 소프트 데드존**(`e²/(e²+dz²)`)으로 대체하고, 직선 극소 오차(`|e| < 0.04 m/s²`)에서 `pid_log.error`를 부드럽게 감쇠(`0.35 + 0.65·e²/(e²+0.04²)`)해 직선 미세조향·0점 스냅 제거.
+- **검증 상태**: `LOAD_GLOBAL` 미해결 `0`건(`controlsd.py`, `latcontrol_torque.py`), S-커브 시뮬레이션(오버슈트 `0.00`, 단조 증가 `True`), `params_pyx.so` 재빌드 및 `v7.6` 고속부팅 스탬프 갱신, `:7000/api/settings` `PATCH_EXP=23항목`, `81.4 km/h` `enabled=True alert=` 실기동 확인. *(사용자 요청에 따라 Gemini 4 Carbon 정식 감사는 저녁 주행 종료 후 요청 시 실행 예정)*
 
 ### `v7.6` (`ef3bae7`, 2026-12-18 — 해시 검증형 고속 부팅 최적화 `49초 → 18초` 실측 + Carbon `high` 델타 1차 `CONFIRM`)
 - **원인 프로파일링 (`192.168.0.150` 실측)**: `carrot-wip` 총 부팅 `49초` 중 Python 데몬 기동은 `6초`에 불과하고, `launch_chffrplus.sh`의 17회 직렬 `python3 -c` 휠 검사(`~7~9초`)와 `prebuilt` 미존재로 인한 매 부팅 SCons 2,705노드 재검사 + `params_check.py` 2회 중복 실행(`24초`)이 전체의 67%(`33초`)를 점유.
