@@ -313,7 +313,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.18-ioniq5n-v7.7"
+PATCH_VERSION = "2026.12.18-ioniq5n-v7.8.1"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -403,6 +403,7 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanTanhFrictionScale", {PERSISTENT, INT, "25"}},
     {"PatchCanClusterDashedLine", {PERSISTENT, BOOL, "1"}},
     {"PatchCanClusterRadarObjects", {PERSISTENT, INT, "1"}},
+    {"PatchCanClusterRadarMaxDist", {PERSISTENT, INT, "60"}},
     {"PatchCanCleanMiciHud", {PERSISTENT, BOOL, "1"}},"""
 
 # ---------------------------------------------------------------------------
@@ -496,6 +497,7 @@ PATCH_MENU_CATEGORY = {
                         "PatchCanTanhFrictionScale",
                         "PatchCanClusterDashedLine",
                         "PatchCanClusterRadarObjects",
+                        "PatchCanClusterRadarMaxDist",
                         "PatchCanCleanMiciHud",
                     ],
                 }
@@ -757,6 +759,17 @@ PATCH_SETTING_PARAMS = [
             "en": ["OFF (Stock backup)", "Auto (Radar fallback)", "ON (Radar priority)"],
             "zh": ["OFF (原车备份)", "Auto (空槽雷达补强)", "ON (雷达优先最大显示)"],
         },
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanClusterRadarMaxDist",
+        "title": "클러스터 레이더 보강 최대 표시 거리(60m)",
+        "descr": "클러스터·HUD 레이더 주변차량 보강(LF/RF/FF_ALT) 시 표시할 최대 전방 거리 (40~150m, 기본 60m — 설정 거리 초과의 먼 차량은 필터링해 화면 혼잡 방지, 1초 내 즉시 반영)",
+        "etitle": "Cluster Radar Max Display Distance (m)",
+        "edescr": "Maximum forward distance (40..150 m, default 60 m) for enriched cluster/HUD radar surround objects (LF/RF/FF_ALT) to keep distant clutter off the display. Applies live.",
+        "ctitle": "仪表雷达补强最大显示距离(m)",
+        "cdescr": "仪表与HUD雷达周边车辆补强最大显示距离(40~150m，默认60m)，过滤远处杂乱车辆。实时生效。",
+        "min": 40, "max": 150, "default": 60, "unit": 5, "display_unit": "distanceM",
     },
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
@@ -2697,12 +2710,33 @@ HCANFD_PARAM_NEW = """  if not hasattr(create_ccnc_messages, '_lane_line_check')
         create_ccnc_messages._cluster_radar_mode = max(0, min(2, int(float(_cro_txt))))
       except Exception:
         create_ccnc_messages._cluster_radar_mode = 1
+    _cmd_raw = None  # [IONIQ5N_V78_CLUSTER_PARAM]
+    try:
+      _cmd_raw = params.get("PatchCanClusterRadarMaxDist")
+    except Exception:
+      _cmd_raw = None
+    if _cmd_raw is None:
+      try:
+        if os.path.exists("/data/params/d/PatchCanClusterRadarMaxDist"):
+          with open("/data/params/d/PatchCanClusterRadarMaxDist", "r", encoding="utf-8") as _fh:
+            _cmd_raw = _fh.read()
+      except Exception:
+        _cmd_raw = None
+    if _cmd_raw is None:
+      create_ccnc_messages._cluster_radar_max_dist = 60.0
+    else:
+      try:
+        _cmd_txt = _cmd_raw.decode("utf-8", errors="ignore").strip() if isinstance(_cmd_raw, (bytes, bytearray)) else str(_cmd_raw).strip()
+        create_ccnc_messages._cluster_radar_max_dist = float(max(40, min(150, int(float(_cmd_txt)))))
+      except Exception:
+        create_ccnc_messages._cluster_radar_max_dist = 60.0
   if not hasattr(create_ccnc_messages, '_camera_sync'):
     create_ccnc_messages._camera_sync = CameraSync()
   lane_line_check = create_ccnc_messages._lane_line_check
   cluster_display = create_ccnc_messages._cluster_display
   cluster_dashed_line = getattr(create_ccnc_messages, '_cluster_dashed_line', True)
-  cluster_radar_mode = getattr(create_ccnc_messages, '_cluster_radar_mode', 1)"""
+  cluster_radar_mode = getattr(create_ccnc_messages, '_cluster_radar_mode', 1)
+  cluster_radar_max_dist = getattr(create_ccnc_messages, '_cluster_radar_max_dist', 60.0)"""
 
 HCANFD_LANES_OLD = """          lane_color = 6 if md is not None and md.meta.laneChangeAvailableLeft else 2
           if lane_line_check >= 1:
@@ -2781,7 +2815,7 @@ HCANFD_RADAR_HELPER_ANCHOR = """  values["FF_DISTANCE"] = clip_float(lead.dRel, 
 
 HCANFD_RADAR_HELPER_ADD = """
 
-def _iter_radar_slot_candidates(radar_state, single_name, list_name):  # [IONIQ5N_V45_CLUSTER_RADAR_HELPER]
+def _iter_radar_slot_candidates(radar_state, single_name, list_name):  # [IONIQ5N_V78_CLUSTER_RADAR_HELPER]
   if radar_state is None:
     return
   single = getattr(radar_state, single_name, None)
@@ -2794,14 +2828,17 @@ def _iter_radar_slot_candidates(radar_state, single_name, list_name):  # [IONIQ5
         yield item
 
 
-def _apply_ccnc_radar_objects(values, radar_state, model_v2, mode, *, ccnc=True):
+def _apply_ccnc_radar_objects(values, radar_state, model_v2, mode, *, ccnc=True, max_dist=120.0):
   \"\"\"Enrich CCNC_0x162 / ADRV_0x1ea LF/RF and FF_ALT slots from radarState.
   mode=0: OFF (100% stock pass-through backup)
   mode=1: Auto (fill only empty/missed OEM slots with radar tracks)
   mode=2: ON (prefer radar geometry when present; keep OEM class on close match)
+  max_dist: maximum forward distance in meters (40..150, clamped per slot).
   \"\"\"
   if mode <= 0 or radar_state is None:
     return
+  _side_max = max(40.0, min(120.0, float(max_dist)))
+  _alt_max = max(40.0, min(150.0, float(max_dist)))
 
   def _pick_side(single_name, list_name, side_sign):
     best = None
@@ -2810,7 +2847,7 @@ def _apply_ccnc_radar_objects(values, radar_state, model_v2, mode, *, ccnc=True)
         continue
       d = float(getattr(cand, "dRel", 0.0))
       y = float(getattr(cand, "yRel", 0.0))
-      if not (math.isfinite(d) and math.isfinite(y) and 1.0 <= d <= 120.0):
+      if not (math.isfinite(d) and math.isfinite(y) and 1.0 <= d <= _side_max):
         continue
       lat = float(_display_lead_lateral(cand, model_v2))
       if not math.isfinite(lat):
@@ -2864,7 +2901,7 @@ def _apply_ccnc_radar_objects(values, radar_state, model_v2, mode, *, ccnc=True)
       continue
     d = float(getattr(cand, "dRel", 0.0))
     y = float(getattr(cand, "yRel", 0.0))
-    if not (math.isfinite(d) and math.isfinite(y) and min_alt_d <= d <= 150.0):
+    if not (math.isfinite(d) and math.isfinite(y) and min_alt_d <= d <= _alt_max):
       continue
     lat = float(_display_lead_lateral(cand, model_v2))
     if not (math.isfinite(lat) and abs(lat) <= 2.0):
@@ -2886,14 +2923,14 @@ HCANFD_1EA_RADAR_OLD = """        _apply_cluster_lane_lines(values, CS, lat_acti
 
 HCANFD_1EA_RADAR_NEW = """        _apply_cluster_lane_lines(values, CS, lat_active, desire)
         _normalize_cluster_corner_objects(values)
-        _apply_ccnc_radar_objects(values, getattr(CS, "radarState", None), getattr(CS, "modelV2", None), cluster_radar_mode, ccnc=False)  # [IONIQ5N_V45_1EA_RADAR]"""
+        _apply_ccnc_radar_objects(values, getattr(CS, "radarState", None), getattr(CS, "modelV2", None), cluster_radar_mode, ccnc=False, max_dist=cluster_radar_max_dist)  # [IONIQ5N_V78_1EA_RADAR]"""
 
 HCANFD_162_RADAR_OLD = """        _convert_ccnc_front_box_to_car(values)
         _apply_ccnc_lead(values, getattr(CS, "radarState", None), CC.enabled, getattr(CS, "modelV2", None), hud_lateral)"""
 
 HCANFD_162_RADAR_NEW = """        _convert_ccnc_front_box_to_car(values)
         _apply_ccnc_lead(values, getattr(CS, "radarState", None), CC.enabled, getattr(CS, "modelV2", None), hud_lateral)
-        _apply_ccnc_radar_objects(values, getattr(CS, "radarState", None), getattr(CS, "modelV2", None), cluster_radar_mode, ccnc=True)  # [IONIQ5N_V45_162_RADAR]"""
+        _apply_ccnc_radar_objects(values, getattr(CS, "radarState", None), getattr(CS, "modelV2", None), cluster_radar_mode, ccnc=True, max_dist=cluster_radar_max_dist)  # [IONIQ5N_V78_162_RADAR]"""
 
 # ---------------------------------------------------------------------------
 # 16. mici/onroad/model_renderer.py (v4.2 bus lane 3x + v4.4 Lane vs Laneless path color)
@@ -3684,21 +3721,31 @@ CONTROLSD_SCURVE_FN_NEW = """    def smooth_value(val, prev_val, tau):
       alpha = 1 - np.exp(-DT_CTRL / tau) if tau > 0 else 1
       return alpha * val + (1 - alpha) * prev_val
 
-    # [IONIQ5N_V77_SCURVE_FN] 2nd-order critically damped (zeta=1.0, 0% overshoot) S-curve filter
-    self._scurve_param_cnt -= 1
-    if self._scurve_param_cnt <= 0:
-      self._scurve_param_cnt = 50
+    # [IONIQ5N_V781_SCURVE_FN] 2nd-order critically damped (zeta=1.0, 0% overshoot) S-curve filter
+    _sc_cnt = getattr(self, "_scurve_param_cnt", 0) - 1
+    _sc_mode = getattr(self, "_scurve_mode", 0)
+    if _sc_cnt <= 0:
+      _sc_cnt = 50
       try:
-        _new_sc = int(self.params.get_int("PatchCanSmoothSteerCurve"))
+        _raw_sc = self.params.get("PatchCanSmoothSteerCurve") if hasattr(self.params, "get") else None
+        if _raw_sc is None and hasattr(self.params, "get_default_value"):
+          _raw_sc = self.params.get_default_value("PatchCanSmoothSteerCurve")
+        if _raw_sc is not None:
+          _txt_sc = _raw_sc.decode("utf-8", errors="ignore").strip() if isinstance(_raw_sc, (bytes, bytearray)) else str(_raw_sc).strip()
+          _new_sc = int(float(_txt_sc)) if _txt_sc else 1
+        else:
+          _new_sc = int(self.params.get_int("PatchCanSmoothSteerCurve"))
         _new_sc = 0 if _new_sc < 0 else (2 if _new_sc > 2 else _new_sc)
       except Exception:
         _new_sc = 0
-      if _new_sc != self._scurve_mode:
-        self._scurve_curv = float(self.desired_curvature)
+      if _new_sc != _sc_mode:
+        self._scurve_curv = float(getattr(self, "desired_curvature", 0.0))
         self._scurve_curv_rate = 0.0
-        self._scurve_mode = _new_sc
-    if self._scurve_prev_lanefull != self.lanefull_mode_enabled:
-      self._scurve_curv = float(self.desired_curvature)
+        _sc_mode = _new_sc
+      self._scurve_mode = _sc_mode
+    self._scurve_param_cnt = _sc_cnt
+    if getattr(self, "_scurve_prev_lanefull", None) != self.lanefull_mode_enabled:
+      self._scurve_curv = float(getattr(self, "desired_curvature", 0.0))
       self._scurve_curv_rate = 0.0
       self._scurve_prev_lanefull = self.lanefull_mode_enabled
 
@@ -3708,12 +3755,18 @@ CONTROLSD_SCURVE_FN_NEW = """    def smooth_value(val, prev_val, tau):
         self._scurve_curv = float(out)
         self._scurve_curv_rate = 0.0
         return out
-      eff_tau = max(float(tau), 0.05 if mode == 1 else 0.06)
+      min_tau = 0.05 if mode == 1 else 0.06
+      eff_tau = max(float(tau), min_tau) if (math.isfinite(tau) and float(tau) < 10.0) else min_tau
       omega = (2.0 if mode == 1 else 1.5) / eff_tau
-      if omega * DT_CTRL > 1.0:
-        omega = 1.0 / DT_CTRL
-      x = self._scurve_curv if math.isfinite(self._scurve_curv) else float(prev_val)
-      v = self._scurve_curv_rate if math.isfinite(self._scurve_curv_rate) else 0.0
+      if omega * DT_CTRL > 0.5:
+        omega = 0.5 / DT_CTRL
+      _fb_curv = float(prev_val) if math.isfinite(prev_val) else (
+        float(self.curvature) if math.isfinite(getattr(self, "curvature", 0.0)) else 0.0
+      )
+      _cur_x = getattr(self, "_scurve_curv", math.nan)
+      x = _cur_x if math.isfinite(_cur_x) else _fb_curv
+      _cur_v = getattr(self, "_scurve_curv_rate", 0.0)
+      v = _cur_v if math.isfinite(_cur_v) else 0.0
       t_val = float(target) if math.isfinite(target) else x
       a = omega * omega * (t_val - x) - 2.0 * omega * v
       v = v + a * DT_CTRL
@@ -3724,28 +3777,57 @@ CONTROLSD_SCURVE_FN_NEW = """    def smooth_value(val, prev_val, tau):
 
     if not CC.latActive:
       new_desired_curvature = self.curvature
-      self._scurve_curv = float(self.curvature)
+      self._scurve_curv = float(self.curvature) if math.isfinite(self.curvature) else 0.0
       self._scurve_curv_rate = 0.0
     elif self.is_vw_meb:"""
 
-CONTROLSD_SCURVE_USE_OLD = """        new_desired_curvature = smooth_value(curvature, self.desired_curvature, lat_smooth_seconds)
+CONTROLSD_SCURVE_USE_OLD = """      if len(lat_plan.curvatures) == 0:
+        new_desired_curvature = self.curvature
+      else:
+        curvature = get_lag_adjusted_curvature(self.CP, CS.vEgo, lat_plan.psis, lat_plan.curvatures, steer_actuator_delay + lat_smooth_seconds, lat_plan.distances)
+        new_desired_curvature = smooth_value(curvature, self.desired_curvature, lat_smooth_seconds)
     else:
       target_curvature = model_v2.action.desiredCurvature
       laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
-      new_desired_curvature = smooth_value(target_curvature, self.desired_curvature, laneless_tau)"""
-CONTROLSD_SCURVE_USE_NEW = """        new_desired_curvature = smooth_scurve(curvature, self.desired_curvature, lat_smooth_seconds, self._scurve_mode)  # [IONIQ5N_V77_SCURVE_USE]
+      new_desired_curvature = smooth_value(target_curvature, self.desired_curvature, laneless_tau)
+
+    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)"""
+
+CONTROLSD_SCURVE_USE_NEW = """      if len(lat_plan.curvatures) == 0:  # [IONIQ5N_V781_SCURVE_USE]
+        new_desired_curvature = self.curvature
+        self._scurve_curv = float(self.curvature) if math.isfinite(self.curvature) else 0.0
+        self._scurve_curv_rate = 0.0
+      else:
+        curvature = get_lag_adjusted_curvature(self.CP, CS.vEgo, lat_plan.psis, lat_plan.curvatures, steer_actuator_delay + lat_smooth_seconds, lat_plan.distances)
+        new_desired_curvature = smooth_scurve(curvature, self.desired_curvature, lat_smooth_seconds, getattr(self, "_scurve_mode", 0))
     else:
       target_curvature = model_v2.action.desiredCurvature
       laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
-      _ll_tau = max(laneless_tau, 0.08) if self._scurve_mode > 0 else laneless_tau
-      new_desired_curvature = smooth_scurve(target_curvature, self.desired_curvature, _ll_tau, self._scurve_mode)"""
+      _sc_m = getattr(self, "_scurve_mode", 0)
+      _ll_tau = (max(laneless_tau, 0.08) if math.isfinite(laneless_tau) else 0.10) if _sc_m > 0 else laneless_tau
+      new_desired_curvature = smooth_scurve(target_curvature, self.desired_curvature, _ll_tau, _sc_m)
+
+    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
+    if getattr(self, "_scurve_mode", 0) > 0 and math.isfinite(self.desired_curvature) and math.isfinite(new_desired_curvature):
+      if abs(self.desired_curvature - new_desired_curvature) > 1e-9:
+        if (new_desired_curvature > self.desired_curvature and getattr(self, "_scurve_curv_rate", 0.0) > 0.0) or (
+            new_desired_curvature < self.desired_curvature and getattr(self, "_scurve_curv_rate", 0.0) < 0.0):
+          self._scurve_curv_rate = 0.0
+        self._scurve_curv = float(self.desired_curvature)"""
 
 LATTORQUE_INIT_ANCHOR = "    self.friction_default = self.torque_params.friction"
 LATTORQUE_INIT_ADD = "    self._tanh_fric_scale = 0.0  # [IONIQ5N_V77_TANH_INIT]"
 
 LATTORQUE_PARAM_ANCHOR = "      self.lateralTorqueCustom = lateralTorqueCustom"
-LATTORQUE_PARAM_ADD = """      try:  # [IONIQ5N_V77_TANH_PARAM]
-        _tfs = int(self.params.get_int("PatchCanTanhFrictionScale"))
+LATTORQUE_PARAM_ADD = """      try:  # [IONIQ5N_V781_TANH_PARAM]
+        _raw_tfs = self.params.get("PatchCanTanhFrictionScale") if hasattr(self.params, "get") else None
+        if _raw_tfs is None and hasattr(self.params, "get_default_value"):
+          _raw_tfs = self.params.get_default_value("PatchCanTanhFrictionScale")
+        if _raw_tfs is not None:
+          _txt_tfs = _raw_tfs.decode("utf-8", errors="ignore").strip() if isinstance(_raw_tfs, (bytes, bytearray)) else str(_raw_tfs).strip()
+          _tfs = int(float(_txt_tfs)) if _txt_tfs else 25
+        else:
+          _tfs = int(self.params.get_int("PatchCanTanhFrictionScale"))
         self._tanh_fric_scale = max(0.0, min(1.0, _tfs * 0.01))
       except Exception:
         self._tanh_fric_scale = 0.0"""
@@ -3753,13 +3835,13 @@ LATTORQUE_PARAM_ADD = """      try:  # [IONIQ5N_V77_TANH_PARAM]
 LATTORQUE_FF_OLD = """        ff = self.torque_from_lateral_accel(LatControlInputs(gravity_adjusted_lateral_accel, roll_compensation, CS.vEgo, CS.aEgo), self.torque_params,
                                             friction_input, lateral_accel_deadzone, friction_compensation=True,
                                             gravity_adjusted=True)"""
-LATTORQUE_FF_NEW = """        if getattr(self, "_tanh_fric_scale", 0.0) > 0.0:  # [IONIQ5N_V77_TANH_FF]
+LATTORQUE_FF_NEW = """        if getattr(self, "_tanh_fric_scale", 0.0) > 0.0:  # [IONIQ5N_V781_TANH_FF]
           ff = self.torque_from_lateral_accel(LatControlInputs(gravity_adjusted_lateral_accel, roll_compensation, CS.vEgo, CS.aEgo), self.torque_params,
                                               0.0, 0.0, friction_compensation=False,
                                               gravity_adjusted=True)
           _e = float(friction_input) if math.isfinite(friction_input) else 0.0
           _s = self._tanh_fric_scale
-          _dz = max(float(lateral_accel_deadzone), 0.03)
+          _dz = max(float(lateral_accel_deadzone), 0.03) if math.isfinite(lateral_accel_deadzone) else 0.03
           _em = abs(_e)
           _soft_gate = (_em * _em) / (_em * _em + _dz * _dz)
           ff += float(self.torque_params.friction) * math.tanh(_e / _s) * _soft_gate
@@ -4062,7 +4144,7 @@ def patch_params_keys(text: str) -> tuple[str, str]:
     kept = [ln for ln in lines if not any(k in ln for k in obsolete)]
     pruned = len(kept) != len(lines)
     cur = "".join(kept)
-    out, st = insert_after(cur, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanTanhFrictionScale"')
+    out, st = insert_after(cur, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanClusterRadarMaxDist"')
     if pruned and st == "already":
         st = "applied"
     return out, st
@@ -4124,11 +4206,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             ),
             (
                 repo / "openpilot/common/params_keys.h",
-                [("params_keys:PatchCan*(20)+HS_SR", patch_params_keys)],
+                [("params_keys:PatchCan*(23)+HS_SR", patch_params_keys)],
             ),
             (
                 repo / "openpilot/selfdrive/carrot_settings.json",
-                [("settings_json:PATCH_EXP(21)", patch_carrot_settings_json)],
+                [("settings_json:PATCH_EXP(24)", patch_carrot_settings_json)],
             ),
             (
                 repo / "opendbc_repo/opendbc/car/hyundai/carstate.py",
@@ -4157,11 +4239,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 [
                     ("hyundaicanfd:import_os", lambda t: insert_after(t, HCANFD_OS_ANCHOR, HCANFD_OS_ADD, "[IONIQ5N_V42_HCANFD_OS]")),
                     ("hyundaicanfd:cluster_cars", lambda t: replace_once(t, HCANFD_CARS_OLD, HCANFD_CARS_NEW, "[IONIQ5N_V42_CLUSTER_CARS]")),
-                    ("hyundaicanfd:radar_helper", lambda t: insert_after(t, HCANFD_RADAR_HELPER_ANCHOR, HCANFD_RADAR_HELPER_ADD, "[IONIQ5N_V45_CLUSTER_RADAR_HELPER]")),
-                    ("hyundaicanfd:cluster_param", lambda t: replace_once(t, HCANFD_PARAM_OLD, HCANFD_PARAM_NEW, "[IONIQ5N_V45_CLUSTER_PARAM]")),
+                    ("hyundaicanfd:radar_helper", lambda t: insert_after(t, HCANFD_RADAR_HELPER_ANCHOR, HCANFD_RADAR_HELPER_ADD, "[IONIQ5N_V78_CLUSTER_RADAR_HELPER]")),
+                    ("hyundaicanfd:cluster_param", lambda t: replace_once(t, HCANFD_PARAM_OLD, HCANFD_PARAM_NEW, "[IONIQ5N_V78_CLUSTER_PARAM]")),
                     ("hyundaicanfd:cluster_lanes", lambda t: replace_once(t, HCANFD_LANES_OLD, HCANFD_LANES_NEW, "[IONIQ5N_V42_CLUSTER_LANES]")),
-                    ("hyundaicanfd:1ea_radar", lambda t: replace_once(t, HCANFD_1EA_RADAR_OLD, HCANFD_1EA_RADAR_NEW, "[IONIQ5N_V45_1EA_RADAR]")),
-                    ("hyundaicanfd:162_radar", lambda t: replace_once(t, HCANFD_162_RADAR_OLD, HCANFD_162_RADAR_NEW, "[IONIQ5N_V45_162_RADAR]")),
+                    ("hyundaicanfd:1ea_radar", lambda t: replace_once(t, HCANFD_1EA_RADAR_OLD, HCANFD_1EA_RADAR_NEW, "[IONIQ5N_V78_1EA_RADAR]")),
+                    ("hyundaicanfd:162_radar", lambda t: replace_once(t, HCANFD_162_RADAR_OLD, HCANFD_162_RADAR_NEW, "[IONIQ5N_V78_162_RADAR]")),
                 ],
             ),
             (
@@ -4257,8 +4339,8 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 repo / "openpilot/selfdrive/controls/lib/latcontrol_torque.py",
                 [
                     ("lattorque:tanh_init", lambda t: insert_after(t, LATTORQUE_INIT_ANCHOR, LATTORQUE_INIT_ADD, "[IONIQ5N_V77_TANH_INIT]")),
-                    ("lattorque:tanh_param", lambda t: insert_after(t, LATTORQUE_PARAM_ANCHOR, LATTORQUE_PARAM_ADD, "[IONIQ5N_V77_TANH_PARAM]")),
-                    ("lattorque:tanh_ff", lambda t: replace_once(t, LATTORQUE_FF_OLD, LATTORQUE_FF_NEW, "[IONIQ5N_V77_TANH_FF]")),
+                    ("lattorque:tanh_param", lambda t: insert_after(t, LATTORQUE_PARAM_ANCHOR, LATTORQUE_PARAM_ADD, "[IONIQ5N_V781_TANH_PARAM]")),
+                    ("lattorque:tanh_ff", lambda t: replace_once(t, LATTORQUE_FF_OLD, LATTORQUE_FF_NEW, "[IONIQ5N_V781_TANH_FF]")),
                 ],
             ),
             (
@@ -4266,8 +4348,8 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 [
                     ("controlsd:high_speed_sr", lambda t: replace_once(t, CONTROLSD_SR_OLD, CONTROLSD_SR_NEW, "[IONIQ5N_V47_CONTROLSD_SR]")),
                     ("controlsd:scurve_init", lambda t: insert_after(t, CONTROLSD_SCURVE_INIT_ANCHOR, CONTROLSD_SCURVE_INIT_ADD, "[IONIQ5N_V77_SCURVE_INIT]")),
-                    ("controlsd:scurve_fn", lambda t: replace_once(t, CONTROLSD_SCURVE_FN_OLD, CONTROLSD_SCURVE_FN_NEW, "[IONIQ5N_V77_SCURVE_FN]")),
-                    ("controlsd:scurve_use", lambda t: replace_once(t, CONTROLSD_SCURVE_USE_OLD, CONTROLSD_SCURVE_USE_NEW, "[IONIQ5N_V77_SCURVE_USE]")),
+                    ("controlsd:scurve_fn", lambda t: replace_once(t, CONTROLSD_SCURVE_FN_OLD, CONTROLSD_SCURVE_FN_NEW, "[IONIQ5N_V781_SCURVE_FN]")),
+                    ("controlsd:scurve_use", lambda t: replace_once(t, CONTROLSD_SCURVE_USE_OLD, CONTROLSD_SCURVE_USE_NEW, "[IONIQ5N_V781_SCURVE_USE]")),
                 ],
             ),
             (

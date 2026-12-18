@@ -1,14 +1,15 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-18 15:58 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.7"` (`apply_patch.py`, SHA-256 `52a9a30257b87af5b869c41ba0ee3631bbc223cfeeea61334f0a80e811ce3a14`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.1.209` 배포·빌드·주행 중 검증 완료)
-- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`d572736421ec8c156ba3fda195bde73468c9679a`)** 클린 복귀 + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + `ensure_params_build.sh` / `system/manager/build.py` / `params_check.py` 전체 C++ 빌드 완료 + **`v7.6` 해시 검증형 고속 부팅 (`49초 → 18초`, `-31초` 실측)** + **`v7.7` S-커브 곡률 필터 & `tanh` 비선형 마찰**
-- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 감사 `CONFIRM`** (`v7.5` 본감사 + `v7.6` 델타 감사 모두 Critical `0` / Major `0`, SHA-256 일치, `--check` `89/89 already` + `patch_pull.js ok`, `PATCHED_REL_FILES` 26/26 + `REVERT_EXTRA_REL_FILES` 100% 커버, `is_prebuilt() == False` 보존, 19개 파이썬 모듈 `LOAD_GLOBAL` 미해결 `0`건 / 퇴역 심볼 `0`건, `car.capnp` `@0..@151` 충돌 0건, 21개 개인 설정 전부 `PATCH_EXP` 전용 탭 격리, `test_settings_schema.py` `61/61` · `test_blink_display.py` `20/20` · `test_common_navi_tbt.py` `24/24` · `test_genesis_gv80_pe.py` `5/5` PASS)
+- **최종 갱신일**: 2026-12-18 17:52 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.8.1"` (`apply_patch.py`, SHA-256 `b6254a5b4eb71ab8736264c8ba64b64d241091645ad62a63312eae0880b101db`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.1.208` 배포 완료 · 정차 후 1회 재부팅 시 `controlsd` 반영)
+- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`d572736421ec8c156ba3fda195bde73468c9679a`)** 클린 복귀 + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + `ensure_params_build.sh` / `system/manager/build.py` / `params_check.py` 전체 C++ 빌드 완료 + **`v7.6` 해시 검증형 고속 부팅 (`49초 → 18초`, `-31초` 실측)** + **`v7.7` S-커브 곡률 필터 & `tanh` 비선형 마찰** + **`v7.8` 클러스터 레이더 최대 표시 거리(`60 m`)** + **`v7.8.1` Carbon 감사 지적 수정 (`MAJOR-1/2`, `MINOR-1/2`, `INFO-2`)**
+- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 감사 `CONFIRM`** (`v7.5` 본감사 + `v7.6` 델타 감사 + **`v7.8.1` 델타 재감사 모두 `0 Critical / 0 Major / 0 Minor`**, SHA-256 `b6254a5b...` 일치, `--check` `95/95 already` + `patch_pull.js ok`, `PATCHED_REL_FILES` 27/27 + `REVERT_EXTRA_REL_FILES` 3/3 = 28파일 100% 커버 & 격리 `--revert` 라운드트립 통과, `is_prebuilt() == False` 보존, `LOAD_GLOBAL` 미해결 `0`건, `PATCH_EXP` 24개 전용 탭 격리, `test_settings_schema.py` `61/61` · `test_ccnc_cluster.py` `248/248` · `test_lateral_startup_control.py` `14/14` · `test_live_lateral_geometry.py` `7/7` · `test_controlsd_publish.py` `54/54` PASS, `NaN`/극한 `tau` 24/24 단조·`0.000` 오버슈트, `100 km/h` 포화 `0 ms` 언와인드)
 - **사용자 운영 선호**:
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
   - N16 v8 모델: 외장 장치(Jetson/eGPU) 전용이므로 패스 확정.
   - 업스트림 `carrot-wip`에 정식 반영된 CAN 기능은 커스텀 패치에서 제거하고, 아이오닉 5 N 실차 로그에서 실제 사용이 입증된 비트·기능만 ON 유지하는 최소화 원칙 적용 (`v7.0`~`v7.5`).
-  - 개인 패치 설정은 모두 전용 탭 **`"패치(실험)"` (`PATCH_EXP`, 21개)**에만 통합 배치.
+  - 개인 패치 설정은 모두 전용 탭 **`"패치(실험)"` (`PATCH_EXP`, 24개)**에만 통합 배치.
+  - **네트워크 자동 탐색 규칙**: 업데이트/점검 시 콤마 4 IP가 불분명하거나 응답이 없으면 **로컬 PC의 내부 IP 대역(`/24`, `ipconfig` 기준)에서 `:7000` / `:6999` 포트를 자동 스캔**해 콤마 4를 찾아 적용한다(사용자 재문의 최소화).
   - 2026-12-08 기준 아이오닉 5 N 전용 하드웨어·기능 스위치 35개 유지 + 튜닝값 68개 기본값 초기화 완료; 업스트림 `NaviTurn` 채택에 따라 **`VehicleNaviRouteDrive=1`**, **`VehicleNaviAtcSeparateSettings=0`** 유지(`AtcPreLaneChange`/`VehicleNaviAtcPreLaneChange`는 업스트림 `d5727364`에서 완전 퇴역).
 
 ---
@@ -18,16 +19,27 @@
 | 항목 | 상세 정보 |
 | :--- | :--- |
 | **차량** | 2024 현대 아이오닉 5 N (`HYUNDAI_IONIQ_5_N`, ccNC CAN-FD, HDA II, `hyundai_m` 하네스) |
-| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.0.150:7000`** (복구 포트 `:6999`, 이전 IP: `192.168.45.30`, `192.168.45.105`, `172.30.1.43`, `192.168.45.249`, `192.168.45.34`, `172.30.1.90` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
+| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.1.208:7000`** (복구 포트 `:6999`, 이전 IP: `192.168.1.209`, `192.168.0.150`, `192.168.45.30`, `192.168.45.105`, `172.30.1.43`, `192.168.45.249`, `192.168.45.34`, `172.30.1.90` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
 | **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`d5727364`** (Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
-| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.7`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
+| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.8.1`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
 | **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**27개** 파일 수정 + `web/js/patch_pull.js`, `95 ops`, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
 | **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v7.7`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v7.8.1`)
+
+### `v7.8.1` (2026-12-18 — Carbon `high` 감사 `v7.7+v7.8` 지적 수정 + `v7.8` 클러스터 레이더 거리 필터 통합 + Carbon `high` `CONFIRM`)
+- **`v7.8` 클러스터 레이더 최대 표시 거리 필터 (`hyundaicanfd.py`, `params_keys.h`, `carrot_settings.json` `PATCH_EXP` 24항목)**:
+  - **`PatchCanClusterRadarMaxDist`** (`40..150 m`, 기본 `60 m`, 단위 `5 m`): 원거리 차량이 클러스터에 과도하게 표시되는 어지러움을 방지하기 위해 `_apply_ccnc_radar_objects`에 하위호환 `max_dist=120.0` 인자를 추가하고 `ADRV_0x1ea` / `CCNC_0x162` 양쪽 호출부에 배선 (`LF`/`RF` `[40, 120]`, `FF_ALT` `[40, 150]`, `mode <= 0` 순정 100% 패스스루). `test_ccnc_cluster.py` **`248/248` PASS**, `test_settings_schema.py` **`61/61` PASS**.
+- **`v7.8.1` `controlsd.py` / `latcontrol_torque.py` 안전 보강 (Carbon `high` 1차 `REJECT` → 2차 `CONFIRM`, `0 Critical / 0 Major / 0 Minor`)**:
+  - **`[MAJOR-1]`**: `Controls` 미초기화(`SimpleNamespace` 테스트 픽스처) `AttributeError` 제거 — `self._scurve_*` 전 항목 `getattr` 가드 및 `self.params` `try/except` 적용 (`test_lateral_startup_control.py` `14/14`, `test_live_lateral_geometry.py` `7/7`, `test_controlsd_publish.py` `54/54` PASS).
+  - **`[MAJOR-2]`**: `smooth_scurve` 비유한 `tau`/`target` 영구 `NaN` 래치 및 `tau=+inf` 추종 정지 차단(`math.isfinite(tau) and float(tau) < 10.0`, `_ll_tau` `NaN` 폴백 `0.10`), 반암시적 오일러 안정성 클램프 강화(`omega * DT_CTRL <= 0.5`), 빈 `lat_plan.curvatures` 리셋, 후단 `clip_curvature` 방향성 안티-와인드업 동기화(`100 km/h` 포화 해제 **`0 ms` 지연**, 기존 `90 ms` 제거).
+  - **`[MINOR-1/2]` & `[INFO-2]`**: `controlsd.py`·`latcontrol_torque.py` 디스크 미존재 키 조회 시 `params.get()` + `get_default_value()` 폴백(`1` / `25`), `lateral_accel_deadzone` `NaN`/`±inf` 가드(`0.03` 폴백), `apply_patch.py` 출력 라벨 `(23)+HS_SR` / `(24)` 현행화.
+- **실차 세션 주요 튜닝값 (`192.168.1.208`)**:
+  - 과속카메라 조기 감속: `AutoNaviSpeedCtrlEnd = 10` (`6→10s`), `AutoNaviSpeedDecelRate = 60` (`70→60`).
+  - 순정 내비 TBT/NOO 복구: `VehicleNaviAtcSeparateSettings = 0` (`True→False`, 기존 `AutoTurnControlRightLaneChange=2000` 사용), `VehicleNaviAtcRightLaneChange = 2000` (백업 동기화).
 
 ### `v7.7` (2026-12-18 — 2차 임계감쇠 S-커브 곡률 필터 & `tanh` 비선형 마찰/직선 미세조향 제거 + `PATCH_EXP` 23항목 통합, 실주행 검증 대기)
 - **실주행 로그 분석(`103 segs / 35.79 km`, `000004a8`~`000004aa`, `commIssue=0`) 및 실시간 튜닝**:
