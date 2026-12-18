@@ -1150,9 +1150,10 @@ CARSTATE_CURVE_GATE_NEW = "    curve_road_allowed = hda_fresh and (link_class in
 CARSTATE_RAMP_ARM_OLD = """    direct_arm = bool(self.vehicleNaviRampCurveControl and not both_blinkers and in_ramp_zone and
                       (tbt_matches_exit or blinker_matches_exit))"""
 CARSTATE_RAMP_ARM_NEW = """    _tr_arm = getattr(self, "navi_turn", None)
+    _turn_src = int(getattr(ret, "vehicleNaviTurnSource", 0))
     noo_exit_armed = bool(
       self.patchCanAtcEnable and self.patchCanRamp4dcEnable and hda_fresh and
-      ret.vehicleNaviTurnSource != 1 and
+      _turn_src != 1 and
       not getattr(_tr_arm, "explicit_tbt_seen", False) and
       (_tr_arm is None or _tr_arm.path is not None) and
       any(t["is_hw_exit"] and 0.0 <= t["target"] - self.totalDistance <= self.patchCanNooArmDist
@@ -1160,9 +1161,12 @@ CARSTATE_RAMP_ARM_NEW = """    _tr_arm = getattr(self, "navi_turn", None)
     )
     # On Ioniq 5 N highway mainline (LinkClass==1, not yet on ramp), a right blinker for a lane change
     # or 1.9 km NOO pre-lane-change must not prematurely arm an intermediate off-ramp 0x4DC curve.
+    _is_i5n_mainline = (
+      getattr(getattr(self, "CP", None), "carFingerprint", None) == CAR.HYUNDAI_IONIQ_5_N and
+      link_class == 1 and _turn_src != 1 and not noo_exit_armed
+    )
     _blinker_ok = blinker_matches_exit and (
-      on_ramp or not (self.patchCanAtcEnable and self.patchCanRamp4dcEnable and
-                      link_class == 1 and ret.vehicleNaviTurnSource != 1 and not noo_exit_armed)
+      on_ramp or not (self.patchCanAtcEnable and self.patchCanRamp4dcEnable and _is_i5n_mainline)
     )
     direct_arm = bool(self.vehicleNaviRampCurveControl and not both_blinkers and
                       (noo_exit_armed or (in_ramp_zone and (tbt_matches_exit or _blinker_ok))))  # [IONIQ5N_V792_RAMP_ARM]"""

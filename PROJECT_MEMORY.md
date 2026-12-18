@@ -1,7 +1,7 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
 - **최종 갱신일**: 2026-12-18 23:35 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.9.2"` (`apply_patch.py`, SHA-256 `f31bb9ef8c6893a136358bd3b0be4b5e4441095a4246ac8dfa97f167c7e218de`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.1.208` 최신 `carrot-wip` `562c031` 적용)
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.9.2"` (`apply_patch.py`, SHA-256 `5d3ccfb87160af7b71412eb262861a6d90f669522dacb11a4d61f7d89ca0d259`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.1.208` 최신 `carrot-wip` `562c031` 적용)
 - **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`562c031`, `d5727364` +17커밋)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 해시 검증형 고속 부팅 (`49초 → 18초`, `-31초` 실측)** + **`v7.7` S-커브 곡률 필터 & `tanh` 비선형 마찰** + **`v7.8` 클러스터 레이더 최대 표시 거리(`60 m`)** + **`v7.8.1` Carbon 감사 수정** + **`v7.9` `562c031` 리베이스** + **`v7.9.1` 시내 턴 게이트 조기화(`32m R / 35m L`)** + **`v7.9.2` 고속도로 본선 0x4DC 램프 오감속 억제**
 - **최종 감사 판정**: `v7.8.1`까지 **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 감사 `CONFIRM`** (`v7.5` 본감사 + `v7.6` 델타 + `v7.8.1` 델타 재감사 모두 `0 Critical / 0 Major / 0 Minor`). **`v7.9 + v7.9.1 + v7.9.2` 델타 감사 진행 중**.
 - **사용자 운영 선호**:
