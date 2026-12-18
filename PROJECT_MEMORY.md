@@ -1,8 +1,8 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-18 17:52 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.8.1"` (`apply_patch.py`, SHA-256 `b6254a5b4eb71ab8736264c8ba64b64d241091645ad62a63312eae0880b101db`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.1.208` 배포 완료 · 정차 후 1회 재부팅 시 `controlsd` 반영)
-- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`d572736421ec8c156ba3fda195bde73468c9679a`)** 클린 복귀 + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + `ensure_params_build.sh` / `system/manager/build.py` / `params_check.py` 전체 C++ 빌드 완료 + **`v7.6` 해시 검증형 고속 부팅 (`49초 → 18초`, `-31초` 실측)** + **`v7.7` S-커브 곡률 필터 & `tanh` 비선형 마찰** + **`v7.8` 클러스터 레이더 최대 표시 거리(`60 m`)** + **`v7.8.1` Carbon 감사 지적 수정 (`MAJOR-1/2`, `MINOR-1/2`, `INFO-2`)**
+- **최종 갱신일**: 2026-12-18 22:15 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.9"` (`apply_patch.py`, SHA-256 `cda0f82bb7b266040218e4c5bc0ce8d32c1ce67e4793772906e659cb6dd81381`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `192.168.1.208` 최신 `carrot-wip` `562c031` 리베이스 적용)
+- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`562c031`, `d5727364` +17커밋)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 해시 검증형 고속 부팅 (`49초 → 18초`, `-31초` 실측)** + **`v7.7` S-커브 곡률 필터 & `tanh` 비선형 마찰** + **`v7.8` 클러스터 레이더 최대 표시 거리(`60 m`)** + **`v7.8.1` Carbon 감사 수정** + **`v7.9` `562c031` 리베이스 (`controlsd.py` `parallax` 앵커 정합)**
 - **최종 감사 판정**: **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 감사 `CONFIRM`** (`v7.5` 본감사 + `v7.6` 델타 감사 + **`v7.8.1` 델타 재감사 모두 `0 Critical / 0 Major / 0 Minor`**, SHA-256 `b6254a5b...` 일치, `--check` `95/95 already` + `patch_pull.js ok`, `PATCHED_REL_FILES` 27/27 + `REVERT_EXTRA_REL_FILES` 3/3 = 28파일 100% 커버 & 격리 `--revert` 라운드트립 통과, `is_prebuilt() == False` 보존, `LOAD_GLOBAL` 미해결 `0`건, `PATCH_EXP` 24개 전용 탭 격리, `test_settings_schema.py` `61/61` · `test_ccnc_cluster.py` `248/248` · `test_lateral_startup_control.py` `14/14` · `test_live_lateral_geometry.py` `7/7` · `test_controlsd_publish.py` `54/54` PASS, `NaN`/극한 `tau` 24/24 단조·`0.000` 오버슈트, `100 km/h` 포화 `0 ms` 언와인드)
 - **사용자 운영 선호**:
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
@@ -20,15 +20,25 @@
 | :--- | :--- |
 | **차량** | 2024 현대 아이오닉 5 N (`HYUNDAI_IONIQ_5_N`, ccNC CAN-FD, HDA II, `hyundai_m` 하네스) |
 | **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.1.208:7000`** (복구 포트 `:6999`, 이전 IP: `192.168.1.209`, `192.168.0.150`, `192.168.45.30`, `192.168.45.105`, `172.30.1.43`, `192.168.45.249`, `192.168.45.34`, `172.30.1.90` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
-| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`d5727364`** (Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
+| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`562c031`** (Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
-| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.8.1`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
+| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.9`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
 | **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**27개** 파일 수정 + `web/js/patch_pull.js`, `95 ops`, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
 | **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v7.8.1`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v7.9`)
+
+### `v7.9` (2026-12-18 — 최신 `carrot-wip` `562c031` 리베이스(+17커밋) + vNavi TBT/NOO/ATC `rlog` 원인 조사 + 과속방지턱 튜닝)
+- **업스트림 `carrot-wip` 최신화 (`d5727364..562c031`, 17커밋)**:
+  - 주요 업스트림 변경: Jetson Parallax / Personal v3.5(옵트인, 외장 장치 전용), `3796df6` (`hyundai_kick.py` 비차단 Kick 락 획득 개선), `72eebd8` (수동 우깜박이 도로 가장자리 2.5 m 여유), `ModelVSignalDecel` (커브 적색신호 모델 감속 보조), Casper EV SCC11.
+  - **중복/제거 대상 개인 패치**: **`0`건** (아이오닉 5 N 순정 CAN vNavi/TBT/NOO/ATC 기능과 중복 없음).
+  - **충돌 1건 수정 (`controlsd.py`)**: 업스트림이 `if not CC.latActive:`와 `elif self.is_vw_meb:` 사이에 `elif parallax is not None and parallax.parallaxMode == 2:` 2줄을 추가함에 따라 `CONTROLSD_SCURVE_FN_OLD/NEW` 앵커 및 범프리스 `_scurve_curv` 리셋을 정합(`[IONIQ5N_V79_SCURVE_FN]`). `car.capnp` (`CarControl.Actuators @12`), `params_keys.h`, `hyundai_kick.py`, `carrot_settings.json`은 무충돌.
+- **12/18 `vNavi TBT / NOO / AutoTurnChange` `rlog` 정밀 진단 (`000004ad` 80세그 + `000004ae` 20세그)**:
+  - **파이프라인 정상 작동 확인**: `carState.vehicleNaviTurnInfo (vSrc=2)` → `carrotMan.xTurnInfo`/`atcType`/`hda_atc` 감속 → `CAN-FD Kick (0x165/0x16A)` → `modelV2.meta.desire` 전 구간 실차 확인 (`000004ae--6` 우회전 `0x165/0x16A` `1,126`건 송출 → `des=turnRight` `-117.7°`; `000004ad--48` 좌회전 `2,920`건 송출).
+  - **체감 미작동 3대 원인**: (A) `17:46` 이전 `VehicleNaviAtcSeparateSettings=True` + `VehicleNaviAtcRightLaneChange=0` 차단(`17:46` 복구 완료), (B) `17:59` 이후 100세그먼트 중 고속도로(`LinkClass=1/2`) `0`건(전부 시내/일반도로), (C) 시내 개별 턴에서 이미 끝차선/실선(`000004ae--5` `r_gap=0.49~1.40 m`, `000004ad--40` `lt=11/11`)이거나 `350 m` 개시 거리 밖(`000004ae--15` `xD=944~373 m`).
+- **과속방지턱 통과 후 재가속 튜닝**: `AutoNaviSpeedBumpEndDistance: 200 → 600` (`6 m` 조기 해제, `VEHICLE_BUMP_DROPOUT_HOLD_SEC=1.8s` 꼬리 단축), `AutoNaviSpeedBumpTime: 2 → 1` (`1 s`). *(Carbon 감사는 사용자 요청에 따라 보류)*
 
 ### `v7.8.1` (2026-12-18 — Carbon `high` 감사 `v7.7+v7.8` 지적 수정 + `v7.8` 클러스터 레이더 거리 필터 통합 + Carbon `high` `CONFIRM`)
 - **`v7.8` 클러스터 레이더 최대 표시 거리 필터 (`hyundaicanfd.py`, `params_keys.h`, `carrot_settings.json` `PATCH_EXP` 24항목)**:

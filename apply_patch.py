@@ -313,7 +313,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.18-ioniq5n-v7.8.1"
+PATCH_VERSION = "2026.12.18-ioniq5n-v7.9"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -3716,12 +3716,14 @@ CONTROLSD_SCURVE_FN_OLD = """    def smooth_value(val, prev_val, tau):
 
     if not CC.latActive:
       new_desired_curvature = self.curvature
+    elif parallax is not None and parallax.parallaxMode == 2:
+      new_desired_curvature = parallax.parallaxCurvature
     elif self.is_vw_meb:"""
 CONTROLSD_SCURVE_FN_NEW = """    def smooth_value(val, prev_val, tau):
       alpha = 1 - np.exp(-DT_CTRL / tau) if tau > 0 else 1
       return alpha * val + (1 - alpha) * prev_val
 
-    # [IONIQ5N_V781_SCURVE_FN] 2nd-order critically damped (zeta=1.0, 0% overshoot) S-curve filter
+    # [IONIQ5N_V79_SCURVE_FN] 2nd-order critically damped (zeta=1.0, 0% overshoot) S-curve filter
     _sc_cnt = getattr(self, "_scurve_param_cnt", 0) - 1
     _sc_mode = getattr(self, "_scurve_mode", 0)
     if _sc_cnt <= 0:
@@ -3778,6 +3780,10 @@ CONTROLSD_SCURVE_FN_NEW = """    def smooth_value(val, prev_val, tau):
     if not CC.latActive:
       new_desired_curvature = self.curvature
       self._scurve_curv = float(self.curvature) if math.isfinite(self.curvature) else 0.0
+      self._scurve_curv_rate = 0.0
+    elif parallax is not None and parallax.parallaxMode == 2:
+      new_desired_curvature = parallax.parallaxCurvature
+      self._scurve_curv = float(parallax.parallaxCurvature) if math.isfinite(parallax.parallaxCurvature) else 0.0
       self._scurve_curv_rate = 0.0
     elif self.is_vw_meb:"""
 
@@ -4348,7 +4354,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 [
                     ("controlsd:high_speed_sr", lambda t: replace_once(t, CONTROLSD_SR_OLD, CONTROLSD_SR_NEW, "[IONIQ5N_V47_CONTROLSD_SR]")),
                     ("controlsd:scurve_init", lambda t: insert_after(t, CONTROLSD_SCURVE_INIT_ANCHOR, CONTROLSD_SCURVE_INIT_ADD, "[IONIQ5N_V77_SCURVE_INIT]")),
-                    ("controlsd:scurve_fn", lambda t: replace_once(t, CONTROLSD_SCURVE_FN_OLD, CONTROLSD_SCURVE_FN_NEW, "[IONIQ5N_V781_SCURVE_FN]")),
+                    ("controlsd:scurve_fn", lambda t: replace_once(t, CONTROLSD_SCURVE_FN_OLD, CONTROLSD_SCURVE_FN_NEW, "[IONIQ5N_V79_SCURVE_FN]")),
                     ("controlsd:scurve_use", lambda t: replace_once(t, CONTROLSD_SCURVE_USE_OLD, CONTROLSD_SCURVE_USE_NEW, "[IONIQ5N_V781_SCURVE_USE]")),
                 ],
             ),
