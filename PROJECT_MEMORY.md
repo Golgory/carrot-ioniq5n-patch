@@ -1,9 +1,9 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-20 00:05 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.20-ioniq5n-v8.0.1"` (`apply_patch.py`, SHA-256 `ef0ec3b5799c343c6ba3038722d4c741fae72af7c46d92093ec74eac2dd64659`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 최신 `carrot-wip` **`34265956`** 적용)
-- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`34265956`, `562c031` +13커밋, AGNOS `20.8-carrot-bt1` 지원)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 고속 부팅** + **`v7.9.3` 저속 핑퐁·커브 지연 해소** + **`v8.0` `34265956` 리베이스(`car.capnp @149..@152`) & 중복 패치 제거(`PATCH_EXP 24→23`)** + **`v8.0.1` NOO 램프 상한 캡 & S-커브 8.33 m/s 동기화 보완**
-- **최종 감사 판정**: **`v7.9.3 + v8.0` (`0C/0M/1m/2I`) 및 `v8.0.1` (`0C/0M/0m/0I`) Gemini 4 Carbon (`high`) 연속 1차 `CONFIRM`** (`94/94 already`, `286/286` 유닛테스트 + `729/729` 적대적 토크 프로브 + 7건 NOO 램프 캡 프로브 + 0ms S-커브 동기화 프로브 전수 PASS).
+- **최종 갱신일**: 2026-12-20 04:20 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.20-ioniq5n-v8.0.2"` (`apply_patch.py`, SHA-256 `c81279f8dde986c552c97b37d5c97e00122ec5ff43968e03c23f2cf94a5a62ee`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 최신 `carrot-wip` **`34265956`** + **AGNOS `20.8-carrot-bt1`** 적용)
+- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`34265956`, `562c031` +13커밋, AGNOS `20.8-carrot-bt1` 업그레이드 완료)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 고속 부팅** + **`v7.9.3` 저속 핑퐁·커브 지연 해소** + **`v8.0` `34265956` 리베이스(`car.capnp @149..@152`) & 중복 패치 제거(`PATCH_EXP 24→23`)** + **`v8.0.1` NOO 램프 상한 & S-커브 8.33 m/s 동기화** + **`v8.0.2` LC1→2 램프 상한·슬립레인 래치·S턴 락아웃 해소**
+- **최종 감사 판정**: **`v8.0.1` (`0C/0M/0m/0I`) Gemini 4 Carbon (`high`) 코드 감사 `CONFIRM`** + **4-에이전트 Carbon (`high`) 420세그먼트(5.63 GB) 5대 영역 전수 로그 감사 `0 FAIL`** 완료. **`v8.0.2` 델타 재감사 진행 중**.
 - **사용자 운영 선호**:
   - **멀티에이전트 구동 필수**: 향후 분석·리베이스·검증·구현 작업은 항상 **멀티에이전트(병렬 서브에이전트 / Orca 워커)**로 수행한다.
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
@@ -29,7 +29,19 @@
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v8.0.1`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v8.0.2`)
+
+### `v8.0.2` (2026-12-20 — 4-에이전트 Carbon `high` 420세그먼트 로그 감사 보강 4건 + 실차 MDPS 토크 물리 한계 규명 & 커브 감속 튜닝)
+- **코드 보강 4건 (`carrot_serv.py`, `desire_helper.py` — 전수 리플레이 무회귀 검증)**:
+  1. **`carrot_serv:ramp_hw_cap` (`[IONIQ5N_V802_RAMP_HW_CAP]`, `carrot_serv.py:1716`)**: `highway` → `controlled_access` (`LC 1/2/3`) 확장으로 `LC 1→2` 램프 분기부 `0.15~0.50초` 속도 점프(`4b6--20`: `20→0`, `4b3--11`: `10→0`, `4b3--13`: `9→0`, `4b2--27`: `742→0` 프레임) 완전 제거(급JC 루프 `47.8~62.7 km/h` 및 비고속화 국도 `10,245`프레임 `0`차이 보존).
+  2. **`carrot_serv:turn_floor_fn` (`[IONIQ5N_V802_TURN_FLOOR]`, `carrot_serv.py:918`)**: `get_effective_curve_lower_limit()`가 `_use_vehicle_navi_atc_settings()` 참일 때 `vehicleNaviAtcTurnSpeed`를 참조하도록 `update_auto_turn()`과 일원화.
+  3. **`desire:safe_gate_lr` (`[IONIQ5N_V802_SAFE_GATE]`, `desire_helper.py:824,840`)**: `46m/48m` `|steer|>=25°`·도로경계 개방 윈도우를 시프트 없는 원본 `0.0 < _td_can <= 46.0/48.0`에 고정(`32m/35m` 기본 게이트만 `PatchCanDistOffsetM=+10` 유지) → 슬립레인 `000004b2--51` 잔류 래치 `139→0`프레임(`6.95s→0.00s`)·탈출 가속 지연 `85→0`프레임(`4.25s→0.00s`) 100% 해소.
+  4. **`desire:turn_hold_yaw` (`[IONIQ5N_V802_TURN_HOLD_STURN]`, `desire_helper.py:250-287`)**: `turn_disable_count` 상승 에지 방향(`_turn_done_sign`) 래치 + 반대 조향 `<= -25°` `0.25s` 지속 감지 후 반대 방향 연속 턴(`_atc_opp`) 또는 동일 방향 2차 정점(`_opp_steer >= +20°` & `_last_td > 0.0`) 진입 시 즉시 락아웃 해제 → `000004b2--58` 연속 S턴 2차 정점 차단 `62→0`프레임(`3.10s→0.00s`) 해소, 전체 24개 고유 턴 세그먼트(`28`턴) 단일 턴 재트리거 **`0/28`** 검증.
+  - *(`latcontrol_torque.py` `latAccelOffsetFiltered` 보존은 `pid.i`가 2~3초 내 흡수·`103/103` 해제 유지 및 거치대 수평 교정 시 EWMA 지연 역효과 때문에 보류 확정.)*
+- **고속 턴 핸들잡기 경고(`steerSaturated`) 420세그먼트 물리 규명 & 튜닝**:
+  - **아이오닉 5 N 실차 MDPS ECU 내부 토크 벽 실측 증명**: 핸즈오프 373세그먼트 실측 결과 `TORQUE_REQUEST` `200→290` 선형(`eps/CAN=0.080`), `300→315` 굴곡 후 **`315→409`(+30% 명령) 구간에서 `MDPS.STEERING_OUT_TORQUE`가 `23.8~24.0`으로 완전 평탄 고정(추가 조향각 `0.0°`)**. 따라서 `CustomSteerMax`를 `409` 초과(`450/500/512`)로 올려도 물리적 조향각 증가는 `0.0°`이며 데드존·I-와인드업·경고 지연만 유발하므로 **`CustomSteerMax=409`, `DeltaUp/Down=4` 유지 확정**.
+  - **420세그먼트 고속 `steerSaturated` 7건 원인**: `5/7`건 가속페달(`gasPressed=1`)로 순정 커브 감속 덮어쓰기, `2/7`건 미등록 급커브에 `AutoCurveSpeedFactor=85`로 과속 진입 (`clip_curvature` 제한 `0/15`, MDPS 폴트 `0`, Panda 미스매치 `0`).
+  - **근본 물리 해법 적용 (`a_lat = v²/R`)**: **`AutoCurveSpeedFactor: 85 → 100`** (`2.24→1.90 m/s²`), **`VehicleNaviCurveSpeedFactor: 105 → 100`** (`-9.3%` 횡가속도 여유 확보).
 
 ### `v8.0.1` (2026-12-20 — 420세그먼트(58루트, 5.63 GB) 3-에이전트 전수 리플레이 검증 보완 + Carbon `MINOR-1`/`INFO-1`/`INFO-2` 해소)
 - **전수 로그 백업 및 3-에이전트 병렬 5대 영역 리플레이 (`comma4-logs`, 420/420 `rlog.zst`, `5.63 GB`)**:

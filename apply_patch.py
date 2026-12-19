@@ -313,7 +313,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.20-ioniq5n-v8.0.1"
+PATCH_VERSION = "2026.12.20-ioniq5n-v8.0.2"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -1310,12 +1310,12 @@ CARROT_SERV_BRIDGE = """    ### [IONIQ5N_CAN_ATC_NOO_PATCH] 순정 CAN(ADASIS v2
           self.active_carrot = max(self.active_carrot, 6)
 """
 
-# (v8.0.1: Enforce upstream VehicleNaviAtcHighwaySpeed ceiling even when a gentle path-8 ramp curve exists)
+# (v8.0.2: Enforce VehicleNaviAtcHighwaySpeed ceiling across controlled_access LinkClass 1/2/3 so LC 1->2 gore transitions never step above 80)
 CARROT_SERV_RAMP_HW_CAP_OLD = """    if ramp_fork_speed is not None:
       turn_speed = fork_speed = ramp_fork_speed
     elif highway and highway_speed > 0:"""
-CARROT_SERV_RAMP_HW_CAP_NEW = """    if ramp_fork_speed is not None:  # [IONIQ5N_V801_RAMP_HW_CAP]
-      turn_speed = fork_speed = min(ramp_fork_speed, highway_speed) if (highway and highway_speed > 0) else ramp_fork_speed
+CARROT_SERV_RAMP_HW_CAP_NEW = """    if ramp_fork_speed is not None:  # [IONIQ5N_V802_RAMP_HW_CAP]
+      turn_speed = fork_speed = min(ramp_fork_speed, highway_speed) if (controlled_access and highway_speed > 0) else ramp_fork_speed
     elif highway and highway_speed > 0:"""
 
 CARROT_SERV_GAS_FLOOR_OLD = """    elif CS.gasPressed and not self.gas_pressed_state:
@@ -1334,7 +1334,7 @@ CARROT_SERV_GAS_FLOOR_NEW = """    elif source in ("atc", "hda_atc", "atc2", "vt
       self.gas_pressed_state = False"""
 
 CARROT_SERV_TURN_FLOOR_ANCHOR = "  def _update_tbt(self):"
-CARROT_SERV_TURN_FLOOR_METHOD = """  def get_effective_curve_lower_limit(self, sm=None):  # [IONIQ5N_V63_TURN_FLOOR]
+CARROT_SERV_TURN_FLOOR_METHOD = """  def get_effective_curve_lower_limit(self, sm=None):  # [IONIQ5N_V802_TURN_FLOOR]
     base_floor = getattr(self, "autoCurveSpeedLowerLimit", 30)
     if getattr(self, "_unwind_active", False):
       return base_floor
@@ -1372,7 +1372,8 @@ CARROT_SERV_TURN_FLOOR_METHOD = """  def get_effective_curve_lower_limit(self, s
     if not in_turn and _sm_desire in ("turnLeft", "turnRight"):
       in_turn = True
     if in_turn:
-      turn_spd = int(getattr(self, "autoTurnControlSpeedTurn", 20) or 0)
+      _use_vnavi = hasattr(self, "_use_vehicle_navi_atc_settings") and self._use_vehicle_navi_atc_settings()
+      turn_spd = int((getattr(self, "vehicleNaviAtcTurnSpeed", 20) if _use_vnavi else getattr(self, "autoTurnControlSpeedTurn", 20)) or 0)
       turn_floor = max(15, turn_spd if turn_spd > 0 else 20)
       return min(base_floor, turn_floor)
     return base_floor
@@ -1702,12 +1703,14 @@ DH_TURN_HOLD_OLD = """    if maneuver_type == "turn" and abs(carstate.steeringAn
       self.turn_disable_count = int(10.0 / DT_MDL)
     else:
       self.turn_disable_count = max(0, self.turn_disable_count - 1)"""
-DH_TURN_HOLD_NEW = """    _steer_raw = float(getattr(carstate, "steeringAngleDeg", 0.0))  # [IONIQ5N_V61_TURN_HOLD_PR608]
+DH_TURN_HOLD_NEW = """    _steer_raw = float(getattr(carstate, "steeringAngleDeg", 0.0))  # [IONIQ5N_V802_TURN_HOLD_STURN]
     _steer_abs = abs(_steer_raw) if math.isfinite(_steer_raw) else 0.0
     _v_turn_now = float(getattr(carstate, "vEgo", 0.0))
     _turn_moving = math.isfinite(_v_turn_now) and _v_turn_now > 0.3
     if maneuver_type == "turn":
       if math.isfinite(_steer_raw):
+        if _steer_abs >= getattr(self, "_turn_peak_steer", 0.0) and _steer_abs >= 20.0:
+          self._turn_peak_sign = 1 if _steer_raw > 0.0 else -1
         self._turn_peak_steer = max(getattr(self, "_turn_peak_steer", 0.0), _steer_abs)
       if _turn_moving:
         _gyro_yr = getattr(carstate, "yawRate", None)
@@ -1719,6 +1722,7 @@ DH_TURN_HOLD_NEW = """    _steer_raw = float(getattr(carstate, "steeringAngleDeg
           self._turn_yaw_accum = getattr(self, "_turn_yaw_accum", 0.0) + _yr_meas * DT_MDL
     else:
       self._turn_peak_steer = 0.0
+      self._turn_peak_sign = 0
       self._turn_yaw_accum = 0.0
     _yr0_now = abs(float(modeldata.orientationRate.z[0])) if len(modeldata.orientationRate.z) > 0 else 0.0
     _yr10_1s = abs(float(modeldata.orientationRate.z[10])) if len(modeldata.orientationRate.z) > 10 else orientation_rate_future
@@ -1741,10 +1745,43 @@ DH_TURN_HOLD_NEW = """    _steer_raw = float(getattr(carstate, "steeringAngleDeg
       self._turn_gentle_end_confirm = getattr(self, "_turn_gentle_end_confirm", 0) + 1
     else:
       self._turn_gentle_end_confirm = 0
+    _prev_turn_dis = self.turn_disable_count
     if self._turn_end_confirm >= round(0.35 / DT_MDL) or self._turn_gentle_end_confirm >= round(0.45 / DT_MDL):
       self.turn_disable_count = int(6.0 / DT_MDL)
+      if _prev_turn_dis == 0:
+        self._turn_done_sign = getattr(self, "_turn_peak_sign", 0)
+        self._turn_rev_confirm = 0
+        self._turn_rev_seen = False
     else:
-      self.turn_disable_count = max(0, self.turn_disable_count - 1)"""
+      self.turn_disable_count = max(0, self.turn_disable_count - 1)
+    _done_sgn = getattr(self, "_turn_done_sign", 0)
+    if self.turn_disable_count > 0 and _done_sgn != 0 and _turn_moving and math.isfinite(_steer_raw):
+      _opp_steer = _steer_raw * _done_sgn
+      if _opp_steer <= -25.0:
+        self._turn_rev_confirm = getattr(self, "_turn_rev_confirm", 0) + 1
+        if self._turn_rev_confirm >= round(0.25 / DT_MDL):
+          self._turn_rev_seen = True
+      else:
+        self._turn_rev_confirm = 0
+      _atc_cur = getattr(self, "atc_type", "")
+      _atc_opp = ((_done_sgn > 0 and _atc_cur == "turn right") or (_done_sgn < 0 and _atc_cur == "turn left"))
+      _atc_same = ((_done_sgn > 0 and _atc_cur == "turn left") or (_done_sgn < 0 and _atc_cur == "turn right"))
+      _last_td = float(getattr(self, "_atc_turn_gate_last_td", 999.0))
+      _td_ok = (not _atc_same) or (math.isfinite(_last_td) and _last_td > 0.0)
+      if getattr(self, "_turn_rev_seen", False) and (_atc_opp or (_opp_steer >= 20.0 and _td_ok)):
+        self.turn_disable_count = 0
+        self._turn_peak_steer = 0.0
+        self._turn_peak_sign = 0
+        self._turn_yaw_accum = 0.0
+        self._turn_end_confirm = 0
+        self._turn_gentle_end_confirm = 0
+        self._turn_done_sign = 0
+        self._turn_rev_confirm = 0
+        self._turn_rev_seen = False
+    elif self.turn_disable_count == 0:
+      self._turn_done_sign = 0
+      self._turn_rev_confirm = 0
+      self._turn_rev_seen = False"""
 
 DH_TBT_ADMIT_OLD = """    requested = self.bluetooth_lane_signal or (BLINKER_RIGHT if self.tbt_lane_signal else BLINKER_NONE)
     if (requested and valid and lamps == requested and st == BLINKER_NONE and
@@ -1802,7 +1839,7 @@ DH_DASHED_CLEAR_OLD = """    atc_inputs_clear = (
     )
     # Only known white/blue dashed and inner-dashed lines qualify for continuous retry.
     atc_dashed_clear = atc_inputs_clear and side.lane_line_info_raw in (10, 15, 30, 35)"""
-DH_DASHED_CLEAR_NEW = """    _is_left_atc = (self.atc_type in ('fork left', 'atc left'))  # [IONIQ5N_V791_SAFE_GATE]
+DH_DASHED_CLEAR_NEW = """    _is_left_atc = (self.atc_type in ('fork left', 'atc left'))  # [IONIQ5N_V802_SAFE_GATE]
     _side_name = 'left' if _is_left_atc else 'right'
     _rear_blk = getattr(carstate, 'tbtLeftRearBlocked', True) if _is_left_atc else getattr(carstate, 'tbtRightRearBlocked', True)
     _bsd_now = getattr(carstate, 'leftBlindspot', True) if _is_left_atc else getattr(carstate, 'rightBlindspot', True)
@@ -1866,7 +1903,7 @@ DH_DASHED_CLEAR_NEW = """    _is_left_atc = (self.atc_type in ('fork left', 'atc
         if self.atc_type == 'turn right':
           if _td_eff <= max(32.0, _ve_gate * 1.8):
             _gate_hit = True
-          elif _td_eff <= 46.0:
+          elif 0.0 < _td_can <= 46.0:
             if _gate_steer_fin and _gate_steer <= -25.0:
               _gate_hit = True
             else:
@@ -1882,7 +1919,7 @@ DH_DASHED_CLEAR_NEW = """    _is_left_atc = (self.atc_type in ('fork left', 'atc
         elif self.atc_type == 'turn left':
           if _td_eff <= max(35.0, _ve_gate * 1.8):
             _gate_hit = True
-          elif _td_eff <= 48.0:
+          elif 0.0 < _td_can <= 48.0:
             if _gate_steer_fin and _gate_steer >= 25.0:
               _gate_hit = True
             else:
@@ -4263,8 +4300,8 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 repo / "openpilot/selfdrive/carrot/carrot_serv.py",
                 [
                     ("carrot_serv:gas_floor_clean", lambda t: replace_once(t, CARROT_SERV_GAS_FLOOR_OLD, CARROT_SERV_GAS_FLOOR_NEW, "[IONIQ5N_V60_GAS_FLOOR_CLEAN]")),
-                    ("carrot_serv:turn_floor_fn", lambda t: insert_before(t, CARROT_SERV_TURN_FLOOR_ANCHOR, CARROT_SERV_TURN_FLOOR_METHOD, "[IONIQ5N_V63_TURN_FLOOR]")),
-                    ("carrot_serv:ramp_hw_cap", lambda t: replace_once(t, CARROT_SERV_RAMP_HW_CAP_OLD, CARROT_SERV_RAMP_HW_CAP_NEW, "[IONIQ5N_V801_RAMP_HW_CAP]")),
+                    ("carrot_serv:turn_floor_fn", lambda t: insert_before(t, CARROT_SERV_TURN_FLOOR_ANCHOR, CARROT_SERV_TURN_FLOOR_METHOD, "[IONIQ5N_V802_TURN_FLOOR]")),
+                    ("carrot_serv:ramp_hw_cap", lambda t: replace_once(t, CARROT_SERV_RAMP_HW_CAP_OLD, CARROT_SERV_RAMP_HW_CAP_NEW, "[IONIQ5N_V802_RAMP_HW_CAP]")),
                     ("carrot_serv:hw_2km_fork", lambda t: replace_once(t, CARROT_SERV_FORK_DIST_OLD, CARROT_SERV_FORK_DIST_NEW, "[IONIQ5N_V63_EARLY_TURN_BLINK]")),
                     ("carrot_serv:pause_400m", lambda t: replace_once(t, CARROT_SERV_PAUSE_OLD, CARROT_SERV_PAUSE_NEW, "[IONIQ5N_V4_PAUSE_400M]")),
                     ("carrot_serv:can_atc_bridge", lambda t: insert_before(t, CARROT_SERV_ANCHOR, CARROT_SERV_BRIDGE, "IONIQ5N_CAN_ATC_NOO_PATCH")),
@@ -4314,10 +4351,10 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("desire:init", lambda t: replace_once(t, DH_INIT_OLD, DH_INIT_NEW, "[IONIQ5N_V50_DH_INIT]")),
                     ("desire:params_tbt", lambda t: replace_once(t, DH_PARAMS_TBT_OLD, DH_PARAMS_TBT_NEW, "[IONIQ5N_V4_DH_TBT]")),
                     ("desire:params_100", lambda t: insert_after(t, DH_PARAMS_100_ANCHOR, DH_PARAMS_100_ADD, "[IONIQ5N_V791_DH_PARAMS]")),
-                    ("desire:turn_hold_yaw", lambda t: replace_once(t, DH_TURN_HOLD_OLD, DH_TURN_HOLD_NEW, "[IONIQ5N_V61_TURN_HOLD_PR608]")),
+                    ("desire:turn_hold_yaw", lambda t: replace_once(t, DH_TURN_HOLD_OLD, DH_TURN_HOLD_NEW, "[IONIQ5N_V802_TURN_HOLD_STURN]")),
                     ("desire:pre_signal_1.0s", lambda t: replace_once(t, DH_TBT_ADMIT_OLD, DH_TBT_ADMIT_NEW, "[IONIQ5N_V72_PRE_SIGNAL]")),
                     ("desire:left_auto_lc", lambda t: replace_once(t, DH_MANUAL_LEFT_OLD, DH_MANUAL_LEFT_NEW, "[IONIQ5N_V74_LEFT_AUTO]")),
-                    ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V791_SAFE_GATE]")),
+                    ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V802_SAFE_GATE]")),
                     ("desire:manual_turn_promo", lambda t: replace_once(t, DH_MANUAL_TURN_PROMO_OLD, DH_MANUAL_TURN_PROMO_NEW, "[IONIQ5N_V74_MANUAL_TURN_PROMO]")),
                     ("desire:seal_bypass", lambda t: replace_once(t, DH_SEAL_BYPASS_OLD, DH_SEAL_BYPASS_NEW, "[IONIQ5N_V75_NO_BYPASS]")),
                     ("desire:turn_pulse", lambda t: replace_once(t, DH_TURN_PULSE_OLD, DH_TURN_PULSE_NEW, "[IONIQ5N_V74_TURN_PULSE]")),
