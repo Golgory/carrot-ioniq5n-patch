@@ -313,7 +313,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.19-ioniq5n-v7.9.3"
+PATCH_VERSION = "2026.12.19-ioniq5n-v8.0"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -371,11 +371,11 @@ BO_ 1244 NEW_MSG_4DC: 8 XXX
 # ---------------------------------------------------------------------------
 # 2. car.capnp additions (@148..@151) with collision guard (coexists with upstream @133..@147)
 # ---------------------------------------------------------------------------
-CAPNP_ANCHOR = "  stockSccLeadFrozen @147 :Bool; # fresh SCC11 frames with implausibly frozen object data"
-CAPNP_ADDITION = """  vehicleNaviTurnNextLanes @148 :UInt8; # [IONIQ5N_V75] lane count of target road from 0x4BF/0x4B9
-  vehicleNaviSegmentSpeedLimit @149 :Float32; # segment speed limit from 0x4B9 byte3 upper 5 bits, kph
-  tbtLeftRearBlocked @150 :Bool; # [IONIQ5N_V4] Left OEM BSD + 0x162/0x1EA rear 15m block
-  vehicleNaviLinkClass @151 :UInt8; # [IONIQ5N_V4] Fresh HDA_INFO_4A3 LinkClass (1=highway, 2=IC, 3=JC, 5=arterial)"""
+CAPNP_ANCHOR = "  stockSccLeadInvalid @148 :Bool; # raw SCC11 interruption; blocks recovery only, never trips a fault alone"
+CAPNP_ADDITION = """  vehicleNaviTurnNextLanes @149 :UInt8; # [IONIQ5N_V80] lane count of target road from 0x4BF/0x4B9
+  vehicleNaviSegmentSpeedLimit @150 :Float32; # segment speed limit from 0x4B9 byte3 upper 5 bits, kph
+  tbtLeftRearBlocked @151 :Bool; # [IONIQ5N_V4] Left OEM BSD + 0x162/0x1EA rear 15m block
+  vehicleNaviLinkClass @152 :UInt8; # [IONIQ5N_V4] Fresh HDA_INFO_4A3 LinkClass (1=highway, 2=IC, 3=JC, 5=arterial)"""
 
 # ---------------------------------------------------------------------------
 # 3. params_keys.h additions (all 21 personal parameters)
@@ -388,7 +388,6 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanHighwayNooEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanHwExitLcDist", {PERSISTENT, INT, "2000"}},
     {"PatchCanRamp4dcEnable", {PERSISTENT, BOOL, "1"}},
-    {"PatchCanNooForkMaxSpeed", {PERSISTENT, INT, "80"}},
     {"PatchCanNooArmDist", {PERSISTENT, INT, "600"}},
     {"PatchCanAutoOvertakeEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanAutoOvertakeReturn", {PERSISTENT, BOOL, "1"}},
@@ -450,7 +449,6 @@ PATCH_MENU_CATEGORY = {
                         "PatchCanHighwayNooEnable",
                         "PatchCanHwExitLcDist",
                         "PatchCanRamp4dcEnable",
-                        "PatchCanNooForkMaxSpeed",
                         "PatchCanNooArmDist",
                     ],
                 }
@@ -625,22 +623,11 @@ PATCH_SETTING_PARAMS = [
     },
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
-        "name": "PatchCanNooForkMaxSpeed",
-        "title": "고속도로 분기 진입 목표 상한속도(80km/h)",
-        "descr": "고속도로 IC/JC 분기 600m 이내 진입 시 ATC 목표속도 상한 (HUD 제한속도 nRoadLimitSpeed 미변경)",
-        "etitle": "Highway Fork Entry Max Speed (km/h)",
-        "edescr": "Upper ATC target speed cap within 600 m of a highway IC/JC fork without altering HUD speed limit.",
-        "ctitle": "高速分流目标上限速度(km/h)",
-        "cdescr": "高速IC/JC分流600m内的ATC目标速度上限，不修改HUD限速。",
-        "min": 40, "max": 100, "default": 80, "unit": 5, "display_unit": "speedKph",
-    },
-    {
-        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanNooArmDist",
         "title": "고속도로 램프 커브 선제 감속 거리(600m)",
-        "descr": "고속도로 IC/JC 분기 지점 기준 이 거리 이내 진입 시 0x4DC 램프 커브 감속 및 분기 상한속도 준비(Arm)",
+        "descr": "고속도로 IC/JC 분기 지점 기준 이 거리 이내 진입 시 0x4DC 램프 커브 감속 준비(Arm) (분기 속도는 순정 AutoTurnControlHighwaySpeed 사용)",
         "etitle": "Highway Ramp Curve Arm Distance (m)",
-        "edescr": "Distance ahead of a highway exit where 0x4DC ramp curvature slowdown and fork cap are armed.",
+        "edescr": "Distance ahead of a highway exit where 0x4DC ramp curvature slowdown is armed (fork speed uses upstream AutoTurnControlHighwaySpeed).",
         "ctitle": "高速匝道弯道预备减速距离(m)",
         "cdescr": "距离高速分流出口此距离内提前预备0x4DC匝道曲率减速。",
         "min": 300, "max": 1000, "default": 600, "unit": 50, "display_unit": "distanceM",
@@ -833,11 +820,7 @@ CARSTATE_CLEAR_ADD = """    self.vehicleNaviTurns = []  # [IONIQ5N_CLEAR_TURNS]
 
 CARSTATE_4B9_TIMEOUT_OLD = """    route_owned_by_4b5 = alt_navi_arch and self.vehicleNaviSegment4b5Active"""
 CARSTATE_4B9_TIMEOUT_NEW = """    route_owned_by_4b5 = (alt_navi_arch and self.vehicleNaviSegment4b5Active) or (self.vehicleNaviSegment4b9Seen and position_recent)  # [IONIQ5N_SPARSE_4B9_ROUTE]"""
-
-CARSTATE_CURVE_TIMEOUT_OLD = """    curve_route_timeout = VEHICLE_NAVI_SEGMENT_4B5_TIMEOUT_NS if alt_navi_arch else VEHICLE_NAVI_CURVE_SEGMENT_TIMEOUT_NS"""
-CARSTATE_CURVE_TIMEOUT_NEW = """    curve_route_timeout = (VEHICLE_NAVI_SEGMENT_4B5_TIMEOUT_NS
-                           if (alt_navi_arch or (self.vehicleNaviSegment4b9Seen and position_recent))
-                           else VEHICLE_NAVI_CURVE_SEGMENT_TIMEOUT_NS)  # [IONIQ5N_SPARSE_4B9_TIMEOUT]"""
+# (v8.0: CARSTATE_CURVE_TIMEOUT dropped — upstream already sets both 4B5 and CURVE segment timeouts to 600s)
 
 CARSTATE_HELPER_ANCHOR = "  def _add_vehicle_navi_junction(self, junction):"
 CARSTATE_HELPER_METHODS = """  @staticmethod
@@ -1311,14 +1294,11 @@ CARROT_SERV_BRIDGE = """    ### [IONIQ5N_CAN_ATC_NOO_PATCH] 순정 CAN(ADASIS v2
         except Exception:
           return default
       self._patch_can_atc_en = bool(_read_patch_i("PatchCanAtcEnable", 1))
-      self._patch_noo_fork_cap = float(max(40, min(100, _read_patch_i("PatchCanNooForkMaxSpeed", 80))))
-      self._patch_noo_arm_dist = float(max(300, min(1000, _read_patch_i("PatchCanNooArmDist", 600))))
       self._patch_hw_exit_lc_dist = float(max(500, min(2000, _read_patch_i("PatchCanHwExitLcDist", 2000))))
     else:
       self._patch_serv_cnt -= 1
 
     self._patch_hw_link_class = int(getattr(CS, "vehicleNaviLinkClass", 0)) if CS is not None else 0
-    _patch_can_fork_cap_dist = 0.0
     if CS is not None and not self._external_route_connected() and getattr(self, "_patch_can_atc_en", True):
       can_seg_lim = float(getattr(CS, "vehicleNaviSegmentSpeedLimit", 0.0))
       if getattr(CS, "speedLimit", 0) <= 0 and can_seg_lim >= 30.0:
@@ -1326,19 +1306,11 @@ CARROT_SERV_BRIDGE = """    ### [IONIQ5N_CAN_ATC_NOO_PATCH] 순정 CAN(ADASIS v2
       if getattr(self, "vehicle_navi_tbt_active", False) and self.xTurnInfo in (1, 2, 3, 4):
         can_lanes = int(getattr(CS, "vehicleNaviTurnNextLanes", 0))
         self.nTBTNextRoadWidth = max(5.0, min(14.0, can_lanes * 3.5)) if can_lanes > 0 else 7.0
-        if self.xTurnInfo in (3, 4) and 0.0 < float(self.xDistToTurn) <= getattr(self, "_patch_noo_arm_dist", 600.0):
-          _patch_can_fork_cap_dist = float(self.xDistToTurn)
         if float(self.xDistToTurn) <= 2050.0:
           self.active_carrot = max(self.active_carrot, 6)
 """
 
-CARROT_SERV_FORK_CAP_ANCHOR = """    atc_desired, self.atcType, self.atcSpeed, self.atcDist = self.update_auto_turn(
-      v_ego * 3.6, sm, self.xTurnInfo, self.xDistToTurn, True, highway=atc_highway,
-      controlled_access=atc_controlled_access)"""
-CARROT_SERV_FORK_CAP_ADD = """    if _patch_can_fork_cap_dist > 0.0:  # [IONIQ5N_FORK_CAP]
-      _fcap = getattr(self, "_patch_noo_fork_cap", 80.0)
-      _fcap_spd = self.calculate_current_speed(_patch_can_fork_cap_dist - self.atcDist, _fcap, 2.0, self.autoNaviSpeedDecelRate)
-      atc_desired = min(atc_desired, _fcap_spd)"""
+# (v8.0: CARROT_SERV_FORK_CAP dropped — replaced by upstream AutoTurnControlHighwaySpeed / VehicleNaviAtcHighwaySpeed)
 
 CARROT_SERV_GAS_FLOOR_OLD = """    elif CS.gasPressed and not self.gas_pressed_state:
       self.gas_override_speed = max(v_ego_kph, self.gas_override_speed)
@@ -4097,17 +4069,17 @@ LAUNCH_BUILD_NEW = """  FORCE_REBUILD=0
 
 
 def patch_car_capnp(text: str) -> tuple[str, str]:
-    if "vehicleNaviLinkClass @151" in text:
+    if "vehicleNaviLinkClass @152" in text:
         return text, "already"
     m = re.search(r"^struct CarState\b.*?(?=^\})", text, re.M | re.S)
     if not m:
         raise RuntimeError("struct CarState not found in car.capnp")
     cs_block = m.group(0)
     used_ords = {int(x) for x in re.findall(r"@(\d+)\b", cs_block)}
-    collisions = sorted(set(range(148, 152)) & used_ords)
+    collisions = sorted(set(range(149, 153)) & used_ords)
     if collisions:
         raise RuntimeError(f"car.capnp CarState ordinal collision with upstream: {collisions}")
-    return insert_after(text, CAPNP_ANCHOR, CAPNP_ADDITION, "vehicleNaviLinkClass @151")
+    return insert_after(text, CAPNP_ANCHOR, CAPNP_ADDITION, "vehicleNaviLinkClass @152")
 
 
 def patch_carrot_settings_json(text: str) -> tuple[str, str]:
@@ -4175,7 +4147,7 @@ def patch_carrot_settings_json(text: str) -> tuple[str, str]:
 
 
 def patch_params_keys(text: str) -> tuple[str, str]:
-    obsolete = ('"PatchCanCityTurnEnable"', '"PatchCanTurnMinAngle"', '"PatchCanDestStopEnable"')
+    obsolete = ('"PatchCanCityTurnEnable"', '"PatchCanTurnMinAngle"', '"PatchCanDestStopEnable"', '"PatchCanNooForkMaxSpeed"')
     lines = text.splitlines(keepends=True)
     kept = [ln for ln in lines if not any(k in ln for k in obsolete)]
     pruned = len(kept) != len(lines)
@@ -4238,15 +4210,15 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             ),
             (
                 repo / "opendbc_repo/opendbc/car/car.capnp",
-                [("capnp:vehicleNaviTurn+V75", patch_car_capnp)],
+                [("capnp:vehicleNaviTurn+V80", patch_car_capnp)],
             ),
             (
                 repo / "openpilot/common/params_keys.h",
-                [("params_keys:PatchCan*(23)+HS_SR", patch_params_keys)],
+                [("params_keys:PatchCan*(22)+HS_SR", patch_params_keys)],
             ),
             (
                 repo / "openpilot/selfdrive/carrot_settings.json",
-                [("settings_json:PATCH_EXP(24)", patch_carrot_settings_json)],
+                [("settings_json:PATCH_EXP(23)", patch_carrot_settings_json)],
             ),
             (
                 repo / "opendbc_repo/opendbc/car/hyundai/carstate.py",
@@ -4257,7 +4229,6 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("carstate:init", lambda t: insert_after(t, CARSTATE_INIT_ANCHOR, CARSTATE_INIT_ADD, "self.navi_ramp_4dc")),
                     ("carstate:clear", lambda t: insert_after(t, CARSTATE_CLEAR_ANCHOR, CARSTATE_CLEAR_ADD, "[IONIQ5N_CLEAR_TURNS]")),
                     ("carstate:4b9_route_age", lambda t: replace_once(t, CARSTATE_4B9_TIMEOUT_OLD, CARSTATE_4B9_TIMEOUT_NEW, "[IONIQ5N_SPARSE_4B9_ROUTE]")),
-                    ("carstate:4b9_curv_timeout", lambda t: replace_once(t, CARSTATE_CURVE_TIMEOUT_OLD, CARSTATE_CURVE_TIMEOUT_NEW, "[IONIQ5N_SPARSE_4B9_TIMEOUT]")),
                     ("carstate:helpers", lambda t: insert_before(t, CARSTATE_HELPER_ANCHOR, CARSTATE_HELPER_METHODS, "def _consume_ioniq5n_navi_extensions")),
                     ("carstate:parsers_opt", lambda t: insert_after(t, CARSTATE_PARSER_ANCHOR, CARSTATE_PARSER_ADD, "[IONIQ5N_OPT_PARSER]")),
                     ("carstate:read_vl", lambda t: insert_after(t, CARSTATE_READ_ANCHOR, CARSTATE_READ_ADD, "[IONIQ5N_READ_4DC]")),
@@ -4290,7 +4261,6 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("carrot_serv:hw_2km_fork", lambda t: replace_once(t, CARROT_SERV_FORK_DIST_OLD, CARROT_SERV_FORK_DIST_NEW, "[IONIQ5N_V63_EARLY_TURN_BLINK]")),
                     ("carrot_serv:pause_400m", lambda t: replace_once(t, CARROT_SERV_PAUSE_OLD, CARROT_SERV_PAUSE_NEW, "[IONIQ5N_V4_PAUSE_400M]")),
                     ("carrot_serv:can_atc_bridge", lambda t: insert_before(t, CARROT_SERV_ANCHOR, CARROT_SERV_BRIDGE, "IONIQ5N_CAN_ATC_NOO_PATCH")),
-                    ("carrot_serv:fork_cap", lambda t: insert_after(t, CARROT_SERV_FORK_CAP_ANCHOR, CARROT_SERV_FORK_CAP_ADD, "[IONIQ5N_FORK_CAP]")),
                     ("carrot_serv:curve_unwind", lambda t: replace_once(t, CARROT_SERV_SPEED_SOURCES_OLD, CARROT_SERV_SPEED_SOURCES_NEW, "[IONIQ5N_V60_CURVE_AND_UNWIND]")),
                 ],
             ),

@@ -1,14 +1,15 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-19 22:50 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.19-ioniq5n-v7.9.3"` (`apply_patch.py`, SHA-256 `28c9efbdd37b6a926e4209734e1cfec678a46a086e8a63e3d8359d5a7b3f10fe`, GitHub `Golgory/carrot-ioniq5n-patch` `main` 푸시 완료 — 콤마 4 오프라인 상태이므로 차에서 `[패치 pull]` 시 즉시 반영)
-- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`562c031`, `d5727364` +17커밋)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 해시 검증형 고속 부팅 (`49초 → 18초`, `-31초` 실측)** + **`v7.7` S-커브 곡률 필터 & `tanh` 비선형 마찰** + **`v7.8` 클러스터 레이더 최대 표시 거리(`60 m`)** + **`v7.8.1` Carbon 감사 수정** + **`v7.9` `562c031` 리베이스** + **`v7.9.1` 시내 턴 게이트 조기화(`32m R / 35m L`)** + **`v7.9.2` 고속도로 본선 0x4DC 램프 오감속 억제** + **`v7.9.3` 저속 정체 핑퐁·커브 지연 해소(속도 게이트 `tanh`/S-커브)**
-- **최종 감사 판정**: `v7.9.2`까지 **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 감사 연속 `CONFIRM`** (`v7.5`·`v7.6`·`v7.8.1`·`v7.9~v7.9.2` `0C/0M/0m/3I`, 총 `670/670` PASS). `v7.9.3`은 로컬 `562c031` 원본 적용·멱등·`LOAD_GLOBAL 0`·적대적 수식 검증 완료(콤마 4 재접속 후 실기 테스트/감사 가능).
+- **최종 갱신일**: 2026-12-19 23:16 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.19-ioniq5n-v8.0"` (`apply_patch.py`, SHA-256 `88cfeabcb49253fd2d114192f1a88b469ecc3c9db5d62f74efbca1c9fab77fb6`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 최신 `carrot-wip` **`34265956`** 적용)
+- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`34265956`, `562c031` +13커밋, AGNOS `20.8-carrot-bt1` 지원)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 고속 부팅** + **`v7.9.3` 저속 핑퐁·커브 지연 해소** + **`v8.0` `34265956` 리베이스(`car.capnp @149..@152`) & 중복 패치 제거(`PATCH_EXP 24→23`)**
+- **최종 감사 판정**: `v7.9.2`까지 **Gemini 4 Carbon (`high`) 연속 `CONFIRM`**. **`v7.9.3 + v8.0` Carbon `high` 델타 감사 진행 예정**.
 - **사용자 운영 선호**:
+  - **멀티에이전트 구동 필수**: 향후 분석·리베이스·검증·구현 작업은 항상 **멀티에이전트(병렬 서브에이전트 / Orca 워커)**로 수행한다.
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
   - N16 v8 모델: 외장 장치(Jetson/eGPU) 전용이므로 패스 확정.
-  - 업스트림 `carrot-wip`에 정식 반영된 CAN 기능은 커스텀 패치에서 제거하고, 아이오닉 5 N 실차 로그에서 실제 사용이 입증된 비트·기능만 ON 유지하는 최소화 원칙 적용 (`v7.0`~`v7.5`).
-  - 개인 패치 설정은 모두 전용 탭 **`"패치(실험)"` (`PATCH_EXP`, 24개)**에만 통합 배치.
+  - 업스트림 `carrot-wip`에 정식 반영된 CAN 기능·설정은 커스텀 패치에서 제거하고 순정 당근파일럿 설정으로 대체하는 최소화 원칙 적용 (`v7.0`~`v8.0`).
+  - 개인 패치 설정은 모두 전용 탭 **`"패치(실험)"` (`PATCH_EXP`, 23개)**에만 통합 배치.
   - **네트워크 자동 탐색 규칙**: 업데이트/점검 시 콤마 4 IP가 불분명하거나 응답이 없으면 **로컬 PC의 내부 IP 대역(`/24`, `ipconfig` 기준)에서 `:7000` / `:6999` 포트를 자동 스캔**해 콤마 4를 찾아 적용한다(사용자 재문의 최소화).
   - 2026-12-08 기준 아이오닉 5 N 전용 하드웨어·기능 스위치 35개 유지 + 튜닝값 68개 기본값 초기화 완료; 업스트림 `NaviTurn` 채택에 따라 **`VehicleNaviRouteDrive=1`**, **`VehicleNaviAtcSeparateSettings=0`** 유지(`AtcPreLaneChange`/`VehicleNaviAtcPreLaneChange`는 업스트림 `d5727364`에서 완전 퇴역).
 
@@ -19,16 +20,29 @@
 | 항목 | 상세 정보 |
 | :--- | :--- |
 | **차량** | 2024 현대 아이오닉 5 N (`HYUNDAI_IONIQ_5_N`, ccNC CAN-FD, HDA II, `hyundai_m` 하네스) |
-| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`172.30.1.44:7000`** (홈 Wi-Fi) / **`192.168.1.208:7000`** (SL 핫스팟, 복구 포트 `:6999` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
-| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`562c031`** (Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
+| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`172.30.1.81:7000`** (홈 Wi-Fi, 이전 `172.30.1.44` / `192.168.1.208`, 복구 포트 `:6999`), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
+| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`34265956`** (AGNOS `20.8-carrot-bt1`, Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
-| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.9.3`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
-| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**27개** 파일 수정 + `web/js/patch_pull.js`, `95 ops`, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
+| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v8.0`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
+| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**27개** 파일 수정 + `web/js/patch_pull.js`, **`93 ops`**, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
 | **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v7.9.3`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v8.0`)
+
+### `v8.0` (2026-12-19 — 최신 `carrot-wip` `34265956`(+13커밋, AGNOS 20.8) 리베이스 + 중복 패치 제거·순정 설정 대체 + 12/19 119세그 실주행 로그 대조·레인모드 주력 확정)
+- **업스트림 `carrot-wip` 최신화 (`562c031..34265956`, 13커밋)**:
+  - 주요 업스트림 변경: AGNOS `20.8-carrot-bt1` (C3X/C4 블루투스 + `comma_deps_raylib` 오프라인 휠), 대시캠 KST 구간 미리보기/다운로드(`#638`), 웹/USB HUD 감속 구분·지도 공유(`#642`), `hardwared` `NetworkMetered` 정합(`#650`), `proclogd` 유휴 절전, Casper EV `stockSccLeadInvalid @148`.
+  - **`car.capnp` 충돌 해소**: 업스트림 `a9b907f0`이 `@148 stockSccLeadInvalid`를 추가함에 따라 커스텀 4개 필드를 **`@149..@152`**(`vehicleNaviTurnNextLanes @149` ~ `vehicleNaviLinkClass @152`)로 시프트. `launch_chffrplus.sh` 고속 부팅 4개 앵커는 무충돌 통과(AGNOS 20.8 전환 시 `/VERSION` 해시 변경으로 자동 무효화·재빌드).
+- **중복 패치 제거 및 업스트림 당근파일럿 설정 대체 (`95 → 93 ops`, `PATCH_EXP 24 → 23개`)**:
+  1. **`PatchCanNooForkMaxSpeed` 제거 (`params_keys.h`, `carrot_settings.json`, `carrot_serv.py` `fork_cap`)** → 업스트림 순정 **`AutoTurnControlHighwaySpeed = 80`** (+ 백업 `VehicleNaviAtcHighwaySpeed = 80`)로 대체 (`patch_params_keys` `obsolete`에 자동 정리 등록).
+  2. **`carstate:4b9_curv_timeout` 제거** → 업스트림 `carstate.py` L133/L168이 이미 4B5·CURVE 타임아웃을 모두 `600 s`로 통일한 순수 no-op 삭제.
+  - *(나머지 23개 `PATCH_EXP` 및 27파일 패치는 업스트림 미지원 아이오닉 5 N 고유 기능으로 유지 확정.)*
+- **12/19 실주행 로그(`000004b3`·`000004b4`·`000004b6`, 119세그먼트 `52.83 km`) 대조 및 `LANE` 주력 확정**:
+  - `commIssue=0`, `v7.9.2` 본선 `0x4DC` 오감속 `0`건, 실차 학습 **`liveLAF=3.100, liveFric=0.126`**.
+  - 저속 정체(`5~25 km/h`, `1,571s`): `000004b6` `12.0 flips/min` (`str_pp=31.2°`), `000004b3--44/34` `avg_dLA=0.004~0.027`에서 `avg_p=0.027~0.028` 뭉개짐 포착 → `v7.9.3`으로 직격 해소.
+  - 커브 이탈(`edge<0.85m`): `60~90 km/h` `LANE 1.2%` vs `LL 14.5%`(**12.1×**), `90~110 km/h` `LANE 1.9%` vs `LL 18.4%`(**9.7×**), 최악 1~6위(`0.32~0.68 m`) 6건 전부 `LL` → **`UseLaneLineSpeed=20, UseLaneLineCurveSpeed=20`**(`LANE` 주력) + **`LAF=3200, KpV=100, Friction=50, SteerRateCost=9, JerkCost=2, PathCost=280`** 확정 적용.
 
 ### `v7.9.3` (2026-12-19 — 저속 정체 좌우 핑퐁 & 레인리스 커브 위상지연 해소: 속도 게이트 `tanh`·S-커브)
 - **원인 규명 (다일 로그 + `v7.9.2` 수식 정밀 검증)**:
