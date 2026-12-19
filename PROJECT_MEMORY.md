@@ -1,9 +1,9 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-19 23:16 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.19-ioniq5n-v8.0"` (`apply_patch.py`, SHA-256 `6c864b918e3e5ac034593b662faf2ad83bbde242c71f1173463c8d8a6c48af57`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 최신 `carrot-wip` **`34265956`** 적용)
-- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`34265956`, `562c031` +13커밋, AGNOS `20.8-carrot-bt1` 지원)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 고속 부팅** + **`v7.9.3` 저속 핑퐁·커브 지연 해소** + **`v8.0` `34265956` 리베이스(`car.capnp @149..@152`) & 중복 패치 제거(`PATCH_EXP 24→23`)**
-- **최종 감사 판정**: `v7.9.2`까지 **Gemini 4 Carbon (`high`) 연속 `CONFIRM`**. **`v7.9.3 + v8.0` Carbon `high` 델타 감사 진행 예정**.
+- **최종 갱신일**: 2026-12-20 00:05 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.20-ioniq5n-v8.0.1"` (`apply_patch.py`, SHA-256 `ef0ec3b5799c343c6ba3038722d4c741fae72af7c46d92093ec74eac2dd64659`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 최신 `carrot-wip` **`34265956`** 적용)
+- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`34265956`, `562c031` +13커밋, AGNOS `20.8-carrot-bt1` 지원)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 고속 부팅** + **`v7.9.3` 저속 핑퐁·커브 지연 해소** + **`v8.0` `34265956` 리베이스(`car.capnp @149..@152`) & 중복 패치 제거(`PATCH_EXP 24→23`)** + **`v8.0.1` NOO 램프 상한 캡 & S-커브 8.33 m/s 동기화 보완**
+- **최종 감사 판정**: **`v7.9.3 + v8.0` Gemini 4 Carbon (`high`) 1차 `CONFIRM` (`0C/0M/1m/2I`)** (`286/286` 유닛테스트 + `729/729` 적대적 토크 프로브 PASS). **`v8.0.1` 델타 재감사 진행 중**.
 - **사용자 운영 선호**:
   - **멀티에이전트 구동 필수**: 향후 분석·리베이스·검증·구현 작업은 항상 **멀티에이전트(병렬 서브에이전트 / Orca 워커)**로 수행한다.
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
@@ -23,13 +23,24 @@
 | **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`172.30.1.81:7000`** (홈 Wi-Fi, 이전 `172.30.1.44` / `192.168.1.208`, 복구 포트 `:6999`), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
 | **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`34265956`** (AGNOS `20.8-carrot-bt1`, Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
-| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v8.0`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
-| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**27개** 파일 수정 + `web/js/patch_pull.js`, **`93 ops`**, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
+| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v8.0.1`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
+| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**27개** 파일 수정 + `web/js/patch_pull.js`, **`94 ops`**, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
 | **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v8.0`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v8.0.1`)
+
+### `v8.0.1` (2026-12-20 — 420세그먼트(58루트, 5.63 GB) 3-에이전트 전수 리플레이 검증 보완 + Carbon `MINOR-1`/`INFO-1`/`INFO-2` 해소)
+- **전수 로그 백업 및 3-에이전트 병렬 5대 영역 리플레이 (`comma4-logs`, 420/420 `rlog.zst`, `5.63 GB`)**:
+  - **중앙 쏠림·직진/저속/고속 (`PASS`)**: `LANE` 최근 직진 `-2.71 cm` (`90~110 km/h` `+0.95 cm`), 저속(`5~25 km/h`) P게인 `1.95×`·스틱션 `5.07×` 복구·위상지연 `-20°`, 고속(`≥80 km/h`) 미세조향 `-38.6%` 감쇠(`0.00 cm` 편향). `CameraYawTrimDeg=-30` + 거치대 기울기(`roll≈+2.28°`)에 의한 `LL -7.82 cm` 좌편향 포착 → **`CameraYawTrimDeg: -30 → -15`** (`PathOffset=0` 유지).
+  - **커브 쏠림·차선 유지 (`WARN`→`v8.0` 개선 `PASS`)**: 급커브 안쪽 침범 `LL 6.89%` vs `LANE 1.12%` (`6.2×`), `LAF=3200` 실차 OLS `3.221`과 `99.4%` 일치(오차 `65.9%` 해소), `CustomSteerMax=409` 완만커브 토크포화 경고 `100%` 제거, `LANE` 2차 S-커브 추가 지연 `+0.1 ms` (`0.08 cm`).
+  - **ATC (`PASS`)**: 실주행 `33`건(`L 11 / R 22`, 완료율 `69.7%`, 방향반전 `0`), `atc_gap(0.9s)` + BSD + 후측방 15m 정상 차단, `AtcPreLaneChange` 잔류 위험 `0`.
+  - **NOO 상한 버그 수정 (`carrot_serv:ramp_hw_cap`, `[IONIQ5N_V801_RAMP_HW_CAP]`)**: `carrot_serv.py:1715-1718`에서 완만한 `path 8` 램프 곡률이 `VehicleNaviAtcHighwaySpeed=80`을 `89.5~151.5 km/h`로 상향 덮어쓰던 업스트림 우선순위 버그(`6/22` 에피소드)를 `min(ramp_fork_speed, highway_speed) if (highway and highway_speed > 0) else ramp_fork_speed` 1줄로 차단 (별도 개인 옵션 추가 없음).
+  - **TBT 회전 시점 보정**: 실측 90° 회전 `28`건(`0x4BF` 진입 중앙값 `36.0 m`, 정점 `+17.9 m`) 기준 `PatchCanDistOffsetM: 0 → +10` 반영 (과조기 `0/28`건, 리드 `+1.3 m → +7.6 m`).
+- **Carbon `v8.0` 감사 `MINOR-1`/`INFO-1`/`INFO-2` 일괄 해소**:
+  - `controlsd.py` (`CONTROLSD_SCURVE_USE_NEW`): post-`clip_curvature` `_scurve_curv` 동기화 가드에서 `lanefull_mode_enabled` 및 `vEgo >= 8.33` 제한을 제거해 `8.33 m/s` 상향 통과 시 1프레임(10 ms) 갭 원천 제거.
+  - `apply_patch.py` & `README.md` 주석/문서(`@149..@152`, `23`개 개인 설정, `VehicleNaviAtcHighwaySpeed=80`) 정합 + `--repo /data/openpilot` 일치 시에만 고속부팅 스탬프 삭제 가드 추가.
 
 ### `v8.0` (2026-12-19 — 최신 `carrot-wip` `34265956`(+13커밋, AGNOS 20.8) 리베이스 + 중복 패치 제거·순정 설정 대체 + 12/19 119세그 실주행 로그 대조·레인모드 주력 확정)
 - **업스트림 `carrot-wip` 최신화 (`562c031..34265956`, 13커밋)**:

@@ -313,7 +313,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.19-ioniq5n-v8.0"
+PATCH_VERSION = "2026.12.20-ioniq5n-v8.0.1"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -369,7 +369,7 @@ BO_ 1244 NEW_MSG_4DC: 8 XXX
 """
 
 # ---------------------------------------------------------------------------
-# 2. car.capnp additions (@148..@151) with collision guard (coexists with upstream @133..@147)
+# 2. car.capnp additions (@149..@152) with collision guard (coexists with upstream @133..@148)
 # ---------------------------------------------------------------------------
 CAPNP_ANCHOR = "  stockSccLeadInvalid @148 :Bool; # raw SCC11 interruption; blocks recovery only, never trips a fault alone"
 CAPNP_ADDITION = """  vehicleNaviTurnNextLanes @149 :UInt8; # [IONIQ5N_V80] lane count of target road from 0x4BF/0x4B9
@@ -378,7 +378,7 @@ CAPNP_ADDITION = """  vehicleNaviTurnNextLanes @149 :UInt8; # [IONIQ5N_V80] lane
   vehicleNaviLinkClass @152 :UInt8; # [IONIQ5N_V4] Fresh HDA_INFO_4A3 LinkClass (1=highway, 2=IC, 3=JC, 5=arterial)"""
 
 # ---------------------------------------------------------------------------
-# 3. params_keys.h additions (all 21 personal parameters)
+# 3. params_keys.h additions (all 23 personal parameters)
 # ---------------------------------------------------------------------------
 PARAMS_KEYS_ANCHOR = '    {"VehicleNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},'
 PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
@@ -406,7 +406,7 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanCleanMiciHud", {PERSISTENT, BOOL, "1"}},"""
 
 # ---------------------------------------------------------------------------
-# 4. carrot_settings.json: Dedicated "패치(실험)" (PATCH_EXP) tab for ALL 21 personal controls
+# 4. carrot_settings.json: Dedicated "패치(실험)" (PATCH_EXP) tab for ALL 23 personal controls
 # ---------------------------------------------------------------------------
 PATCH_MENU_CATEGORY = {
     "id": "PATCH_EXP",
@@ -1310,7 +1310,13 @@ CARROT_SERV_BRIDGE = """    ### [IONIQ5N_CAN_ATC_NOO_PATCH] 순정 CAN(ADASIS v2
           self.active_carrot = max(self.active_carrot, 6)
 """
 
-# (v8.0: CARROT_SERV_FORK_CAP dropped — replaced by upstream AutoTurnControlHighwaySpeed / VehicleNaviAtcHighwaySpeed)
+# (v8.0.1: Enforce upstream VehicleNaviAtcHighwaySpeed ceiling even when a gentle path-8 ramp curve exists)
+CARROT_SERV_RAMP_HW_CAP_OLD = """    if ramp_fork_speed is not None:
+      turn_speed = fork_speed = ramp_fork_speed
+    elif highway and highway_speed > 0:"""
+CARROT_SERV_RAMP_HW_CAP_NEW = """    if ramp_fork_speed is not None:  # [IONIQ5N_V801_RAMP_HW_CAP]
+      turn_speed = fork_speed = min(ramp_fork_speed, highway_speed) if (highway and highway_speed > 0) else ramp_fork_speed
+    elif highway and highway_speed > 0:"""
 
 CARROT_SERV_GAS_FLOOR_OLD = """    elif CS.gasPressed and not self.gas_pressed_state:
       self.gas_override_speed = max(v_ego_kph, self.gas_override_speed)
@@ -3809,7 +3815,7 @@ CONTROLSD_SCURVE_USE_NEW = """      if len(lat_plan.curvatures) == 0:  # [IONIQ5
       new_desired_curvature = smooth_scurve(_ll_t, self.desired_curvature, _ll_tau, 0)
 
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
-    if getattr(self, "_scurve_mode", 0) > 0 and self.lanefull_mode_enabled and math.isfinite(CS.vEgo) and float(CS.vEgo) >= 8.33 and math.isfinite(self.desired_curvature) and math.isfinite(new_desired_curvature):
+    if getattr(self, "_scurve_mode", 0) > 0 and math.isfinite(self.desired_curvature) and math.isfinite(new_desired_curvature):
       if abs(self.desired_curvature - new_desired_curvature) > 1e-9:
         if (new_desired_curvature > self.desired_curvature and getattr(self, "_scurve_curv_rate", 0.0) > 0.0) or (
             new_desired_curvature < self.desired_curvature and getattr(self, "_scurve_curv_rate", 0.0) < 0.0):
@@ -4258,6 +4264,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 [
                     ("carrot_serv:gas_floor_clean", lambda t: replace_once(t, CARROT_SERV_GAS_FLOOR_OLD, CARROT_SERV_GAS_FLOOR_NEW, "[IONIQ5N_V60_GAS_FLOOR_CLEAN]")),
                     ("carrot_serv:turn_floor_fn", lambda t: insert_before(t, CARROT_SERV_TURN_FLOOR_ANCHOR, CARROT_SERV_TURN_FLOOR_METHOD, "[IONIQ5N_V63_TURN_FLOOR]")),
+                    ("carrot_serv:ramp_hw_cap", lambda t: replace_once(t, CARROT_SERV_RAMP_HW_CAP_OLD, CARROT_SERV_RAMP_HW_CAP_NEW, "[IONIQ5N_V801_RAMP_HW_CAP]")),
                     ("carrot_serv:hw_2km_fork", lambda t: replace_once(t, CARROT_SERV_FORK_DIST_OLD, CARROT_SERV_FORK_DIST_NEW, "[IONIQ5N_V63_EARLY_TURN_BLINK]")),
                     ("carrot_serv:pause_400m", lambda t: replace_once(t, CARROT_SERV_PAUSE_OLD, CARROT_SERV_PAUSE_NEW, "[IONIQ5N_V4_PAUSE_400M]")),
                     ("carrot_serv:can_atc_bridge", lambda t: insert_before(t, CARROT_SERV_ANCHOR, CARROT_SERV_BRIDGE, "IONIQ5N_CAN_ATC_NOO_PATCH")),
@@ -4416,7 +4423,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 if prebuilt.exists():
                     prebuilt.unlink()
                     print("  [APPLY] removed prebuilt marker (triggers C++ scons rebuild on next boot)")
-                if any_applied:
+                if any_applied and repo.resolve() == Path("/data/openpilot").resolve():
                     for fb_st in (Path("/data/scons_cache/.ioniq5n_fastboot_build_stamp"), Path("/tmp/scons_cache/.ioniq5n_fastboot_build_stamp")):
                         if fb_st.exists():
                             fb_st.unlink()
@@ -4450,9 +4457,10 @@ def main() -> int:
         js_p = repo / "openpilot/selfdrive/carrot/web/js/patch_pull.js"
         if js_p.exists():
             js_p.unlink()
-        for fb_st in (Path("/data/scons_cache/.ioniq5n_fastboot_build_stamp"), Path("/tmp/scons_cache/.ioniq5n_fastboot_build_stamp")):
-            if fb_st.exists():
-                fb_st.unlink()
+        if repo.resolve() == Path("/data/openpilot").resolve():
+            for fb_st in (Path("/data/scons_cache/.ioniq5n_fastboot_build_stamp"), Path("/tmp/scons_cache/.ioniq5n_fastboot_build_stamp")):
+                if fb_st.exists():
+                    fb_st.unlink()
         print(f"Reverted {len(existing)} patched files cleanly.")
         return 0
     return apply_all(repo, ui_only=args.ui_only, check_only=args.check)
