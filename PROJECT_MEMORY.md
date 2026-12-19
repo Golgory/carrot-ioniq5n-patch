@@ -1,7 +1,7 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
 - **최종 갱신일**: 2026-12-19 23:16 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.19-ioniq5n-v8.0"` (`apply_patch.py`, SHA-256 `88cfeabcb49253fd2d114192f1a88b469ecc3c9db5d62f74efbca1c9fab77fb6`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 최신 `carrot-wip` **`34265956`** 적용)
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.19-ioniq5n-v8.0"` (`apply_patch.py`, SHA-256 `6c864b918e3e5ac034593b662faf2ad83bbde242c71f1173463c8d8a6c48af57`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 최신 `carrot-wip` **`34265956`** 적용)
 - **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`34265956`, `562c031` +13커밋, AGNOS `20.8-carrot-bt1` 지원)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 고속 부팅** + **`v7.9.3` 저속 핑퐁·커브 지연 해소** + **`v8.0` `34265956` 리베이스(`car.capnp @149..@152`) & 중복 패치 제거(`PATCH_EXP 24→23`)**
 - **최종 감사 판정**: `v7.9.2`까지 **Gemini 4 Carbon (`high`) 연속 `CONFIRM`**. **`v7.9.3 + v8.0` Carbon `high` 델타 감사 진행 예정**.
 - **사용자 운영 선호**:
@@ -36,7 +36,7 @@
   - 주요 업스트림 변경: AGNOS `20.8-carrot-bt1` (C3X/C4 블루투스 + `comma_deps_raylib` 오프라인 휠), 대시캠 KST 구간 미리보기/다운로드(`#638`), 웹/USB HUD 감속 구분·지도 공유(`#642`), `hardwared` `NetworkMetered` 정합(`#650`), `proclogd` 유휴 절전, Casper EV `stockSccLeadInvalid @148`.
   - **`car.capnp` 충돌 해소**: 업스트림 `a9b907f0`이 `@148 stockSccLeadInvalid`를 추가함에 따라 커스텀 4개 필드를 **`@149..@152`**(`vehicleNaviTurnNextLanes @149` ~ `vehicleNaviLinkClass @152`)로 시프트. `launch_chffrplus.sh` 고속 부팅 4개 앵커는 무충돌 통과(AGNOS 20.8 전환 시 `/VERSION` 해시 변경으로 자동 무효화·재빌드).
 - **중복 패치 제거 및 업스트림 당근파일럿 설정 대체 (`95 → 93 ops`, `PATCH_EXP 24 → 23개`)**:
-  1. **`PatchCanNooForkMaxSpeed` 제거 (`params_keys.h`, `carrot_settings.json`, `carrot_serv.py` `fork_cap`)** → 업스트림 순정 **`AutoTurnControlHighwaySpeed = 80`** (+ 백업 `VehicleNaviAtcHighwaySpeed = 80`)로 대체 (`patch_params_keys` `obsolete`에 자동 정리 등록).
+  1. **`PatchCanNooForkMaxSpeed` 제거 (`params_keys.h`, `carrot_settings.json`, `carrot_serv.py` `fork_cap`)** → 업스트림 순정 **`VehicleNaviAtcSeparateSettings = 1` + `VehicleNaviAtcHighwaySpeed = 80`** (`VehicleNaviAtcMode=2`, `TurnSpeed=20`, `TurnEnd=3`, `RightLaneChange=2000` 동기화)로 대체 (`patch_params_keys` `obsolete`에 자동 정리 등록).
   2. **`carstate:4b9_curv_timeout` 제거** → 업스트림 `carstate.py` L133/L168이 이미 4B5·CURVE 타임아웃을 모두 `600 s`로 통일한 순수 no-op 삭제.
   - *(나머지 23개 `PATCH_EXP` 및 27파일 패치는 업스트림 미지원 아이오닉 5 N 고유 기능으로 유지 확정.)*
 - **12/19 실주행 로그(`000004b3`·`000004b4`·`000004b6`, 119세그먼트 `52.83 km`) 대조 및 `LANE` 주력 확정**:
