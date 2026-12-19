@@ -313,7 +313,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.18-ioniq5n-v7.9.2"
+PATCH_VERSION = "2026.12.19-ioniq5n-v7.9.3"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -3816,22 +3816,28 @@ CONTROLSD_SCURVE_USE_OLD = """      if len(lat_plan.curvatures) == 0:
 
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)"""
 
-CONTROLSD_SCURVE_USE_NEW = """      if len(lat_plan.curvatures) == 0:  # [IONIQ5N_V781_SCURVE_USE]
+CONTROLSD_SCURVE_USE_NEW = """      if len(lat_plan.curvatures) == 0:  # [IONIQ5N_V793_SCURVE_USE]
         new_desired_curvature = self.curvature
         self._scurve_curv = float(self.curvature) if math.isfinite(self.curvature) else 0.0
         self._scurve_curv_rate = 0.0
       else:
         curvature = get_lag_adjusted_curvature(self.CP, CS.vEgo, lat_plan.psis, lat_plan.curvatures, steer_actuator_delay + lat_smooth_seconds, lat_plan.distances)
-        new_desired_curvature = smooth_scurve(curvature, self.desired_curvature, lat_smooth_seconds, getattr(self, "_scurve_mode", 0))
+        _sc_v_ok = math.isfinite(CS.vEgo) and float(CS.vEgo) >= 8.33
+        _sc_m_ln = getattr(self, "_scurve_mode", 0) if _sc_v_ok else 0
+        new_desired_curvature = smooth_scurve(curvature, self.desired_curvature, lat_smooth_seconds, _sc_m_ln)
     else:
       target_curvature = model_v2.action.desiredCurvature
       laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
-      _sc_m = getattr(self, "_scurve_mode", 0)
-      _ll_tau = (max(laneless_tau, 0.08) if math.isfinite(laneless_tau) else 0.10) if _sc_m > 0 else laneless_tau
-      new_desired_curvature = smooth_scurve(target_curvature, self.desired_curvature, _ll_tau, _sc_m)
+      # v7.9.3: Keep stock 1st-order smooth_value in laneless mode (no lookahead compensation;
+      # avoids doubling low-speed 0.26s lag & curve-entry phase lag) with NaN/tau guards & bumpless sync.
+      _ll_t = float(target_curvature) if math.isfinite(target_curvature) else (
+        float(self.desired_curvature) if math.isfinite(getattr(self, "desired_curvature", 0.0)) else 0.0
+      )
+      _ll_tau = float(laneless_tau) if (math.isfinite(laneless_tau) and float(laneless_tau) >= 0.0) else 0.10
+      new_desired_curvature = smooth_scurve(_ll_t, self.desired_curvature, _ll_tau, 0)
 
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
-    if getattr(self, "_scurve_mode", 0) > 0 and math.isfinite(self.desired_curvature) and math.isfinite(new_desired_curvature):
+    if getattr(self, "_scurve_mode", 0) > 0 and self.lanefull_mode_enabled and math.isfinite(CS.vEgo) and float(CS.vEgo) >= 8.33 and math.isfinite(self.desired_curvature) and math.isfinite(new_desired_curvature):
       if abs(self.desired_curvature - new_desired_curvature) > 1e-9:
         if (new_desired_curvature > self.desired_curvature and getattr(self, "_scurve_curv_rate", 0.0) > 0.0) or (
             new_desired_curvature < self.desired_curvature and getattr(self, "_scurve_curv_rate", 0.0) < 0.0):
@@ -3858,19 +3864,26 @@ LATTORQUE_PARAM_ADD = """      try:  # [IONIQ5N_V781_TANH_PARAM]
 LATTORQUE_FF_OLD = """        ff = self.torque_from_lateral_accel(LatControlInputs(gravity_adjusted_lateral_accel, roll_compensation, CS.vEgo, CS.aEgo), self.torque_params,
                                             friction_input, lateral_accel_deadzone, friction_compensation=True,
                                             gravity_adjusted=True)"""
-LATTORQUE_FF_NEW = """        if getattr(self, "_tanh_fric_scale", 0.0) > 0.0:  # [IONIQ5N_V781_TANH_FF]
+LATTORQUE_FF_NEW = """        if getattr(self, "_tanh_fric_scale", 0.0) > 0.0:  # [IONIQ5N_V793_TANH_FF]
           ff = self.torque_from_lateral_accel(LatControlInputs(gravity_adjusted_lateral_accel, roll_compensation, CS.vEgo, CS.aEgo), self.torque_params,
                                               0.0, 0.0, friction_compensation=False,
                                               gravity_adjusted=True)
           _e = float(friction_input) if math.isfinite(friction_input) else 0.0
-          _s = self._tanh_fric_scale
-          _dz = max(float(lateral_accel_deadzone), 0.03) if math.isfinite(lateral_accel_deadzone) else 0.03
+          _v = max(0.0, float(CS.vEgo)) if math.isfinite(CS.vEgo) else 0.0
+          _spd_frac = min(1.0, _v / 8.33)
+          _s_base = float(self._tanh_fric_scale)
+          _s = max(min(_s_base, 0.06), _s_base * _spd_frac, 1e-3)
+          _dz_floor = 0.008 + 0.022 * _spd_frac
+          _dz = max(float(lateral_accel_deadzone), _dz_floor) if math.isfinite(lateral_accel_deadzone) else _dz_floor
           _em = abs(_e)
           _soft_gate = (_em * _em) / (_em * _em + _dz * _dz)
           ff += float(self.torque_params.friction) * math.tanh(_e / _s) * _soft_gate
-          # Soft center attenuation on tiny straight-road P-error noise (|e| < 0.04 m/s^2)
-          _pe_gate = (_em * _em) / (_em * _em + 0.0016)
-          pid_log.error = float(pid_log.error * (0.35 + 0.65 * _pe_gate))
+          # v7.9.3: Speed-gated straight-road center P-noise attenuation ONLY above 43 km/h (12..18 m/s ramp, max -35%).
+          # Zero attenuation below 43 km/h so low-speed traffic-jam steering authority (low_speed_factor) is 100% preserved.
+          _hi_w = 0.0 if _v <= 12.0 else (1.0 if _v >= 18.0 else (_v - 12.0) / 6.0)
+          if _hi_w > 0.0:
+            _pe_gate = (_em * _em) / (_em * _em + 0.0016)
+            pid_log.error = float(pid_log.error * (1.0 - _hi_w * 0.35 * (1.0 - _pe_gate)))
         else:
           ff = self.torque_from_lateral_accel(LatControlInputs(gravity_adjusted_lateral_accel, roll_compensation, CS.vEgo, CS.aEgo), self.torque_params,
                                               friction_input, lateral_accel_deadzone, friction_compensation=True,
@@ -4363,7 +4376,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 [
                     ("lattorque:tanh_init", lambda t: insert_after(t, LATTORQUE_INIT_ANCHOR, LATTORQUE_INIT_ADD, "[IONIQ5N_V77_TANH_INIT]")),
                     ("lattorque:tanh_param", lambda t: insert_after(t, LATTORQUE_PARAM_ANCHOR, LATTORQUE_PARAM_ADD, "[IONIQ5N_V781_TANH_PARAM]")),
-                    ("lattorque:tanh_ff", lambda t: replace_once(t, LATTORQUE_FF_OLD, LATTORQUE_FF_NEW, "[IONIQ5N_V781_TANH_FF]")),
+                    ("lattorque:tanh_ff", lambda t: replace_once(t, LATTORQUE_FF_OLD, LATTORQUE_FF_NEW, "[IONIQ5N_V793_TANH_FF]")),
                 ],
             ),
             (
@@ -4372,7 +4385,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("controlsd:high_speed_sr", lambda t: replace_once(t, CONTROLSD_SR_OLD, CONTROLSD_SR_NEW, "[IONIQ5N_V47_CONTROLSD_SR]")),
                     ("controlsd:scurve_init", lambda t: insert_after(t, CONTROLSD_SCURVE_INIT_ANCHOR, CONTROLSD_SCURVE_INIT_ADD, "[IONIQ5N_V77_SCURVE_INIT]")),
                     ("controlsd:scurve_fn", lambda t: replace_once(t, CONTROLSD_SCURVE_FN_OLD, CONTROLSD_SCURVE_FN_NEW, "[IONIQ5N_V79_SCURVE_FN]")),
-                    ("controlsd:scurve_use", lambda t: replace_once(t, CONTROLSD_SCURVE_USE_OLD, CONTROLSD_SCURVE_USE_NEW, "[IONIQ5N_V781_SCURVE_USE]")),
+                    ("controlsd:scurve_use", lambda t: replace_once(t, CONTROLSD_SCURVE_USE_OLD, CONTROLSD_SCURVE_USE_NEW, "[IONIQ5N_V793_SCURVE_USE]")),
                 ],
             ),
             (

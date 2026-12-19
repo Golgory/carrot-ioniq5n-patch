@@ -1,9 +1,9 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-19 00:24 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.18-ioniq5n-v7.9.2"` (`apply_patch.py`, 커밋 `08f57b8`, SHA-256 `5d3ccfb87160af7b71412eb262861a6d90f669522dacb11a4d61f7d89ca0d259`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 최신 `carrot-wip` `562c031` 적용)
-- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`562c031`, `d5727364` +17커밋)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 해시 검증형 고속 부팅 (`49초 → 18초`, `-31초` 실측)** + **`v7.7` S-커브 곡률 필터 & `tanh` 비선형 마찰** + **`v7.8` 클러스터 레이더 최대 표시 거리(`60 m`)** + **`v7.8.1` Carbon 감사 수정** + **`v7.9` `562c031` 리베이스** + **`v7.9.1` 시내 턴 게이트 조기화(`32m R / 35m L`)** + **`v7.9.2` 고속도로 본선 0x4DC 램프 오감속 억제**
-- **최종 감사 판정**: **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 델타 감사 1차 `CONFIRM`** (`v7.9 + v7.9.1 + v7.9.2`, **`0 Critical / 0 Major / 0 Minor / 3 Info`**, `v7.5`·`v7.6`·`v7.8.1` 연속 `CONFIRM`). SHA-256 `5d3ccfb8...` 일치, `--check` `95/95 already` + `patch_pull.js ok`, 격리 27파일 라운드트립 바이트 일치·멱등, `LOAD_GLOBAL` 미해결 `0`건, 단위 테스트 `controlsd` `75/75` · `navi` `532/532` · `settings_schema` `63/63` (총 `670/670` PASS), Panda TX 한계(`409 ≤ 512`, `4×25=100 ≤ 112`), `PATCH_EXP=24` 중복 `0`건 검증 완료.
+- **최종 갱신일**: 2026-12-19 22:50 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.19-ioniq5n-v7.9.3"` (`apply_patch.py`, SHA-256 `28c9efbdd37b6a926e4209734e1cfec678a46a086e8a63e3d8359d5a7b3f10fe`, GitHub `Golgory/carrot-ioniq5n-patch` `main` 푸시 완료 — 콤마 4 오프라인 상태이므로 차에서 `[패치 pull]` 시 즉시 반영)
+- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`562c031`, `d5727364` +17커밋)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 해시 검증형 고속 부팅 (`49초 → 18초`, `-31초` 실측)** + **`v7.7` S-커브 곡률 필터 & `tanh` 비선형 마찰** + **`v7.8` 클러스터 레이더 최대 표시 거리(`60 m`)** + **`v7.8.1` Carbon 감사 수정** + **`v7.9` `562c031` 리베이스** + **`v7.9.1` 시내 턴 게이트 조기화(`32m R / 35m L`)** + **`v7.9.2` 고속도로 본선 0x4DC 램프 오감속 억제** + **`v7.9.3` 저속 정체 핑퐁·커브 지연 해소(속도 게이트 `tanh`/S-커브)**
+- **최종 감사 판정**: `v7.9.2`까지 **Gemini 4 Carbon (`high`) 패치 코드 전용 제로트러스트 감사 연속 `CONFIRM`** (`v7.5`·`v7.6`·`v7.8.1`·`v7.9~v7.9.2` `0C/0M/0m/3I`, 총 `670/670` PASS). `v7.9.3`은 로컬 `562c031` 원본 적용·멱등·`LOAD_GLOBAL 0`·적대적 수식 검증 완료(콤마 4 재접속 후 실기 테스트/감사 가능).
 - **사용자 운영 선호**:
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
   - N16 v8 모델: 외장 장치(Jetson/eGPU) 전용이므로 패스 확정.
@@ -22,13 +22,23 @@
 | **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`172.30.1.44:7000`** (홈 Wi-Fi) / **`192.168.1.208:7000`** (SL 핫스팟, 복구 포트 `:6999` — 핫스팟/공유기 따라 변동), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
 | **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`562c031`** (Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
-| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.9.2`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
+| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v7.9.3`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
 | **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**27개** 파일 수정 + `web/js/patch_pull.js`, `95 ops`, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
 | **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v7.9.2`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v7.9.3`)
+
+### `v7.9.3` (2026-12-19 — 저속 정체 좌우 핑퐁 & 레인리스 커브 위상지연 해소: 속도 게이트 `tanh`·S-커브)
+- **원인 규명 (다일 로그 + `v7.9.2` 수식 정밀 검증)**:
+  1. `latcontrol_torque.py` `LATTORQUE_FF_NEW`의 `_pe_gate`가 `low_speed_factor` 없는 순수 `v²·Δκ` (`0.04 m/s²`) 기준으로 `pid_log.error`를 `0.35×`까지 감쇠 → `5~15 km/h` 정체 구간에서 실효 P-게인이 순정 대비 `25.7%~33.2%`로 붕괴되고 `10 km/h` `5°→15°`에서 `+68%` 비선형 데드존 절벽이 생기며 좌우 핑퐁 유발.
+  2. `controlsd.py` `smooth_scurve`가 선행 프리뷰(`get_lag_adjusted_curvature`) 없는 레인리스(`LL`) 분기와 저속 `laneless_tau = 0.26 s` 위에 2차 필터를 이중 중첩 → `≤ 11 km/h` 초기 지연 `t_10` 2.3배(`0.03→0.07s`), `1 Hz` 위상지연 `+20°`(`58.5→78.5°`) 및 `LL` 커브 진입 지연 유발.
+  3. 12/18 야간 `LAF=3750 / KpV=85 / Friction=20`이 실차 학습값(`live LAF = 2.96`) 대비 과도해 커브 바깥 밀림 유발.
+- **수정 (`latcontrol_torque.py` `[IONIQ5N_V793_TANH_FF]`, `controlsd.py` `[IONIQ5N_V793_SCURVE_USE]`)**:
+  - `latcontrol_torque.py`: `_pe_gate` P-게인 감쇠를 **중·고속 직선 전용(`12→18 m/s` = `43~65 km/h` 선형 진입, 최대 `-35%`)**으로 제한해 `43 km/h` 이하 저속 P-게인 100% 보존 + `30 km/h` 미만 저속에서 `tanh` 폭(`_s`)과 `_dz_floor`를 속도 비례 축소(`10 km/h` 스틱션 보상 `6.4×` 회복).
+  - `controlsd.py`: 2차 S-커브 필터는 **`LANE` 모드 & `vEgo >= 8.33 m/s (30 km/h)`**에서만 적용하고, 레인리스(`LL`) 및 `< 30 km/h` 구간은 업스트림 1차 `smooth_value`를 그대로 사용(`NaN`/`tau` 가드 및 범프리스 동기화 유지).
+- **로컬 검증**: 업스트림 `562c031` 원본 대상 `controlsd.py` `4/4` (`LOAD_GLOBAL 204/0`) + `latcontrol_torque.py` `3/3` (`LOAD_GLOBAL 113/0`) 적용·멱등·적대적 검증 PASS. GitHub `main` 푸시 완료(차에서 `[패치 pull]` 적용 대기).
 
 ### `v7.9.2` (2026-12-18 — 고속도로 본선 차선변경·원거리 NOO 시 `0x4DC` 램프 조기 감속 억제)
 - **원인 (12/18 야간 53분 실주행 `23:08:50` `vT=-1`, `23:12:46` `xD=1939 m`)**:
