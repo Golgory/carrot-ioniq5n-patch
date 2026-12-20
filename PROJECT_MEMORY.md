@@ -1,8 +1,8 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-20 04:20 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.20-ioniq5n-v8.0.2"` (`apply_patch.py`, SHA-256 `c81279f8dde986c552c97b37d5c97e00122ec5ff43968e03c23f2cf94a5a62ee`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 최신 `carrot-wip` **`34265956`** + **AGNOS `20.8-carrot-bt1`** 적용)
-- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`34265956`, `562c031` +13커밋, AGNOS `20.8-carrot-bt1` 업그레이드 완료)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 고속 부팅** + **`v7.9.3` 저속 핑퐁·커브 지연 해소** + **`v8.0` `34265956` 리베이스(`car.capnp @149..@152`) & 중복 패치 제거(`PATCH_EXP 24→23`)** + **`v8.0.1` NOO 램프 상한 & S-커브 8.33 m/s 동기화** + **`v8.0.2` LC1→2 램프 상한·슬립레인 래치·S턴 락아웃 해소**
+- **최종 갱신일**: 2026-12-20 12:04 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.20-ioniq5n-v8.0.2"` (`apply_patch.py`, SHA-256 `c81279f8dde986c552c97b37d5c97e00122ec5ff43968e03c23f2cf94a5a62ee`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 최신 `carrot-wip` **`30e69c658c`** + **AGNOS `20.8-carrot-bt1`** 적용)
+- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`30e69c658c`, `34265956` +25커밋, AGNOS `20.8-carrot-bt1` 업그레이드 완료, `v8.0.2` 무충돌 94/94 통과)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 고속 부팅** + **`v7.9.3` 저속 핑퐁·커브 지연 해소** + **`v8.0` `car.capnp @149..@152` & 중복 패치 제거(`PATCH_EXP 24→23`)** + **`v8.0.1` NOO 램프 상한 & S-커브 8.33 m/s 동기화** + **`v8.0.2` LC1→2 램프 상한·슬립레인 래치·S턴 락아웃 해소**
 - **최종 감사 판정**: **`v8.0.2` (`0C/0M/0m/1I`, 286/286 테스트 + 7/7 적대적 프로브) Gemini 4 Carbon (`high`) 1차 `CONFIRM`** + **4-에이전트 Carbon (`high`) 420세그먼트(5.63 GB) 5대 영역 전수 로그 감사 `0 FAIL`** 완료.
 - **사용자 운영 선호**:
   - **멀티에이전트 구동 필수**: 향후 분석·리베이스·검증·구현 작업은 항상 **멀티에이전트(병렬 서브에이전트 / Orca 워커)**로 수행한다.
@@ -21,7 +21,7 @@
 | :--- | :--- |
 | **차량** | 2024 현대 아이오닉 5 N (`HYUNDAI_IONIQ_5_N`, ccNC CAN-FD, HDA II, `hyundai_m` 하네스) |
 | **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`172.30.1.81:7000`** (홈 Wi-Fi, 이전 `172.30.1.44` / `192.168.1.208`, 복구 포트 `:6999`), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
-| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`34265956`** (AGNOS `20.8-carrot-bt1`, Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
+| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`30e69c658c`** (AGNOS `20.8-carrot-bt1`, Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
 | **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v8.0.1`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
 | **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**27개** 파일 수정 + `web/js/patch_pull.js`, **`94 ops`**, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
