@@ -11,7 +11,13 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v7.4`)
+## 포함 패치 내역 (`v8.1`)
+- **`v8.1` 업스트림 `a0672fb0` 리베이스 & 조향·차선변경·속도 정리**:
+  - **조향 (`controlsd.py`)**: S-커브 곡률 필터와 설정 `PatchCanSmoothSteerCurve` 제거. 목표 곡률이 NaN/무한대이면 마지막 값을 최대 0.5초만 유지한 뒤 정상값이 돌아올 때까지 횡제어 해제.
+  - **차선변경·회전 (`desire_helper.py`, `blink_tbt.py`, `blink_source.py`)**: 자동 차선변경은 매번 새로 켜진 방향지시등(1초 이상)이 있어야 시작하고, 변경이 끝날 때까지 방향지시등 유지. 변경 중 반대로 조향하면 같은 분기에서 다시 시도하지 않음. 옆 차로가 막혀 보류된 자동 회전은 교차로 지점을 지난 뒤 시작하지 않음. 저속 급회전 전환은 운전자가 직접 그 방향으로 조향할 때만 동작. 자동 추월은 크루즈 작동 중에만 동작.
+  - **속도 (`carrot_serv.py`)**: `0x4B9` 지도 구간 제한속도를 도로 제한속도로 쓰지 않음(기록용 필드만 유지). 회전 탈출 가속이 반대 방향의 다음 커브 감속을 풀지 않음.
+  - **당근웹·HUD**: `[git pull]` 후 패치가 맞지 않으면 실패로 표시하고 패치 설정값 보존. 커브 속도 표시 1개로 정리.
+  - **설치**: 이전 버전 위에 바로 덮어쓰지 않음(먼저 그 버전의 `--revert` 실행). `car.capnp` 사용자 필드 `@150~@153`.
 - **`v7.4` 업스트림 `960874fd` 리베이스(타 차종 Tesla `#620` 원복) & 12/11 189세그먼트(`117.61 km`) 고속도로 차선변경 데드락·회전 진입 개선 (`carstate.py`, `carrot_serv.py`, `desire_helper.py`)**:
   - **타 차종 원복 & 최신 당근파일럿(`960874fd`) 반영**: 로컬 `693fb448` 리버트 커밋을 제거하고 순정 `origin/carrot-wip`(`960874fd`, Tesla Gen2 `#620` 포함, PR #622 `AtcPreLaneChange` 제거·`fc3d9d14` 반대조향 ATC 취소·`a5350e34`/`4f5d82ff` 경로 커브 감속 개선)으로 복구·업데이트하여 향후 `[git pull]` fast-forward 충돌 원천 차단.
   - **`[L1]` 고속도로 `2,000 m` 차선변경 데드락 해소 (`carstate.py`)**: `0x4A3`/`0x364` `LinkClass == 1` 수신 시 `ret.naviMotorway = True`를 설정하여 `signal_road_policy.confirmed_highway()` 및 `blink_source.py`가 고속도로를 정상 인식(`350 m` 오클램프·25~43초 `우측 차선이 안전한지 확인` 데드락 해소).
@@ -113,12 +119,12 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch
   - 이미 끝차로(`_is_last_lane`)이거나 실선/황색선 구간에서는 순수 ATC `preLaneChange` 화살표 및 알림을 억제해 "화살표는 뜨는데 차가 안 움직이는" 현상 해소(점선/감속차로 진입 시 즉시 자동 재무장)
   - 사전 깜박이 예고 `1.0초` 정합 및 고속도로 분기 상한속도 `80 km/h` (v8.0+부터 업스트림 `VehicleNaviAtcHighwaySpeed` 통합 + `v8.0.1` 완만 램프 곡률 상향 덮어쓰기 방지 캡 적용)
 - `generator/hyundai/hyundai_canfd.dbc` + `hyundai_canfd_generated.dbc`: Ioniq 5 N 고속도로 램프 곡률(`0x4DC`, path=9)·램프 세그먼트(`0x4C1`, 예비) 추가 (scons DBC 재생성 안전 + 동적 `name_to_msg` 가드)
-- `car.capnp`: `CarState` 순정 CAN 보강 필드 4개(`@149~@152`: `vehicleNaviTurnNextLanes`, `vehicleNaviSegmentSpeedLimit`, `tbtLeftRearBlocked`, `vehicleNaviLinkClass`) 추가 (업스트림 `@133~@148` 공존 및 번호 충돌 자동 사전 검사 포함)
-- `params_keys.h` + `carrot_settings.json`: 당근웹 설정 **`패치(실험)`** (`PATCH_EXP`), 23개 개인 제어 항목(22 `PatchCan*` + `SteerRatioHighSpeedRate`)
+- `car.capnp`: `CarState` 순정 CAN 보강 필드 4개(`@150~@153`: `vehicleNaviTurnNextLanes`, `vehicleNaviSegmentSpeedLimit`, `tbtLeftRearBlocked`, `vehicleNaviLinkClass`) 추가 (업스트림 `@133~@149` 공존 및 번호 충돌 자동 사전 검사 포함)
+- `params_keys.h` + `carrot_settings.json`: 당근웹 설정 **`패치(실험)`** (`PATCH_EXP`), 22개 개인 제어 항목(21 `PatchCan*` + `SteerRatioHighSpeedRate`)
   - **순정 CAN 보강 (4)**: `PatchCanAtcEnable`, `PatchCanLeftAtcAutoLc`, `PatchCanArterialForkAngle`, `PatchCanLowSpeedManualTurn`
   - **고속도로 NOO·램프 (4)**: `PatchCanHighwayNooEnable`, `PatchCanHwExitLcDist`(2000m), `PatchCanRamp4dcEnable`, `PatchCanNooArmDist`(600m) *(분기 상한속도는 업스트림 `VehicleNaviAtcHighwaySpeed` 사용)*
   - **고속도로 안전 자동 추월 (5)**: `PatchCanAutoOvertakeEnable`, `PatchCanAutoOvertakeReturn`, `PatchCanOvertakeMinSpeed`(70), `PatchCanOvertakeSpeedDiff`(15), `PatchCanOvertakeBlockDist`(2000m)
-  - **조향·안전거리·클러스터·UI 튜닝 (10)**: `PatchCanSideSafeGapSec`(0.9s), `PatchCanNonHighwayCurve`(기본 OFF), `PatchCanDistOffsetM`, `SteerRatioHighSpeedRate`, `PatchCanSmoothSteerCurve`, `PatchCanTanhFrictionScale`, `PatchCanClusterDashedLine`(기본 ON), `PatchCanClusterRadarObjects`(0:OFF/1:Auto/2:ON), `PatchCanClusterRadarMaxDist`(60m), `PatchCanCleanMiciHud`(기본 ON)
+  - **조향·안전거리·클러스터·UI 튜닝 (9)**: `PatchCanSideSafeGapSec`(0.9s), `PatchCanNonHighwayCurve`(기본 OFF), `PatchCanDistOffsetM`, `SteerRatioHighSpeedRate`(100 유지 권장), `PatchCanTanhFrictionScale`, `PatchCanClusterDashedLine`(기본 ON), `PatchCanClusterRadarObjects`(0:OFF/1:Auto/2:ON), `PatchCanClusterRadarMaxDist`(60m), `PatchCanCleanMiciHud`(기본 ON)
 - **직선 유령 브레이킹 제거 (`carstate.py`)**:
   - `0x4BA ptype=16 (v0=3, v1=11)` 구간 속성의 목적지 정지(`xTurnInfo=7`) 오발동 완전 제거 (`PatchCanDestStopEnable=0`)
   - `PatchCanNonHighwayCurve` 기본 OFF 전환 + ON 시에도 `LinkClass=5` 국도는 `<= 55 km/h` 급커브에만 제한 작동

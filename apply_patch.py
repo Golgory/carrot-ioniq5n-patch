@@ -2,6 +2,36 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN Highway NOO, 5-Gate Safe Auto-LC & UX Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v8.1 Upgrades (carrot-wip a0672fb0 rebase + 12/2x drive-log steering wobble fix):
+  - UPSTREAM SYNC (a0672fb0, 115 commits after 30e69c65):
+      * car.capnp: upstream took CarState @149 (parallaxAutoState). Patch fields use the next free ordinals.
+      * controlsd.py: patch re-anchored around upstream's Parallax steering branch.
+  - STEERING WOBBLE / CORNERING:
+      * controlsd.py: S-curve curvature filter (PatchCanSmoothSteerCurve) removed, upstream filter restored.
+        A NaN/inf target holds the last curvature for 0.5 s, then lateral control is off until the target is finite.
+        Lateral control is also off on a frame whose measured curvature or speed is not finite.
+      * latcontrol_torque.py: tanh friction unchanged (stock friction moves wheel wobble by only 0-3% in simulation).
+  - NAVIGATION SPEED / OVERTAKE:
+      * carrot_serv.py: the 0x4B9 map limit is no longer used as road limit. An old 100 km/h value stayed for kilometres
+        and raised the set speed (65 -> 100 in a 60 zone) when the car reported no limit. The last car limit is kept.
+      * carrot_serv.py: the corner-exit release no longer lifts the curve speed when the next curve bends the other way.
+      * blink_tbt.py / blink_source.py: auto overtake needs cruise on, also stops for the car's own route exits, and
+        starts its waiting time again after a driver input.
+  - LANE CHANGE / TURN (desire_helper.py, blink_tbt.py):
+      * The low-speed sharp-turn promotion starts only while the driver steers towards the blinker.
+      * An automatic left lane change always needs a lit turn signal.
+      * Upstream's blind-spot/front check before an automatic turn also covers a turn released by the patch's own gates,
+        and never holds back a turn the driver already steers into.
+      * After the driver counter-steers during a navigation lane change, the same route point does not start it again.
+      * A second automatic lane change waits for its own turn signal instead of starting on the last blink of the first.
+      * The signalled lane change also needs fresh lane-line data, no earlier exit and no driver cancel.
+      * An automatic turn that was held back does not start after the turn point.
+      * The turn signal stays on until an automatic lane change ends, also after a touch, gas, brake or route change.
+  - WEB / DISPLAY:
+      * git pull fails visibly, and keeps the patch settings, when the patch does not fit the new upstream version.
+      * The clean HUD shows a curve speed once, not twice.
+  - INSTALL NOTE: run the previous patch with --revert first. The script refuses a tree that still carries another version.
+
 v7.4 Upgrades (carrot-wip 960874fd rebase w/ Tesla #620 restored + 12/11 189-seg 117.61 km log fixes):
   - UPSTREAM SYNC (960874fd, pristine origin/carrot-wip with Tesla Gen2 #620 restored):
       * Rebase desire_helper.py anchors cleanly onto upstream PR #622 (0bf62edd, AtcPreLaneChange
@@ -313,7 +343,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.20-ioniq5n-v8.0.2"
+PATCH_VERSION = "2026.12.23-ioniq5n-v8.1"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -369,16 +399,17 @@ BO_ 1244 NEW_MSG_4DC: 8 XXX
 """
 
 # ---------------------------------------------------------------------------
-# 2. car.capnp additions (@149..@152) with collision guard (coexists with upstream @133..@148)
+# 2. car.capnp additions: four CarState fields on the next free ordinals after upstream's last one
 # ---------------------------------------------------------------------------
-CAPNP_ANCHOR = "  stockSccLeadInvalid @148 :Bool; # raw SCC11 interruption; blocks recovery only, never trips a fault alone"
-CAPNP_ADDITION = """  vehicleNaviTurnNextLanes @149 :UInt8; # [IONIQ5N_V80] lane count of target road from 0x4BF/0x4B9
-  vehicleNaviSegmentSpeedLimit @150 :Float32; # segment speed limit from 0x4B9 byte3 upper 5 bits, kph
-  tbtLeftRearBlocked @151 :Bool; # [IONIQ5N_V4] Left OEM BSD + 0x162/0x1EA rear 15m block
-  vehicleNaviLinkClass @152 :UInt8; # [IONIQ5N_V4] Fresh HDA_INFO_4A3 LinkClass (1=highway, 2=IC, 3=JC, 5=arterial)"""
+CAPNP_FIELDS = (
+    ("vehicleNaviTurnNextLanes", "UInt8", "[IONIQ5N_V80] lane count of target road from 0x4BF/0x4B9"),
+    ("vehicleNaviSegmentSpeedLimit", "Float32", "segment speed limit from 0x4B9 byte3 upper 5 bits, kph"),
+    ("tbtLeftRearBlocked", "Bool", "[IONIQ5N_V4] Left OEM BSD + 0x162/0x1EA rear 15m block"),
+    ("vehicleNaviLinkClass", "UInt8", "[IONIQ5N_V4] Fresh HDA_INFO_4A3 LinkClass (1=highway, 2=IC, 3=JC, 5=arterial)"),
+)
 
 # ---------------------------------------------------------------------------
-# 3. params_keys.h additions (all 23 personal parameters)
+# 3. params_keys.h additions (all 22 personal parameters)
 # ---------------------------------------------------------------------------
 PARAMS_KEYS_ANCHOR = '    {"VehicleNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},'
 PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
@@ -398,7 +429,6 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanNonHighwayCurve", {PERSISTENT, BOOL, "0"}},
     {"PatchCanDistOffsetM", {PERSISTENT, INT, "0"}},
     {"SteerRatioHighSpeedRate", {PERSISTENT, INT, "100"}},
-    {"PatchCanSmoothSteerCurve", {PERSISTENT, INT, "1"}},
     {"PatchCanTanhFrictionScale", {PERSISTENT, INT, "25"}},
     {"PatchCanClusterDashedLine", {PERSISTENT, BOOL, "1"}},
     {"PatchCanClusterRadarObjects", {PERSISTENT, INT, "1"}},
@@ -406,7 +436,7 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanCleanMiciHud", {PERSISTENT, BOOL, "1"}},"""
 
 # ---------------------------------------------------------------------------
-# 4. carrot_settings.json: Dedicated "패치(실험)" (PATCH_EXP) tab for ALL 23 personal controls
+# 4. carrot_settings.json: Dedicated "패치(실험)" (PATCH_EXP) tab for ALL 22 personal controls
 # ---------------------------------------------------------------------------
 PATCH_MENU_CATEGORY = {
     "id": "PATCH_EXP",
@@ -491,7 +521,6 @@ PATCH_MENU_CATEGORY = {
                         "PatchCanNonHighwayCurve",
                         "PatchCanDistOffsetM",
                         "SteerRatioHighSpeedRate",
-                        "PatchCanSmoothSteerCurve",
                         "PatchCanTanhFrictionScale",
                         "PatchCanClusterDashedLine",
                         "PatchCanClusterRadarObjects",
@@ -509,11 +538,11 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanAtcEnable",
         "title": "순정 CAN NOO·분기 보강 브리지",
-        "descr": "업스트림 순정 내비 ATC(vNAVI 경로주행)에 더해 아이오닉 5 N 고속도로 IC/JC 분기(2km 차선변경)·국도 완만 분기·0x4DC 램프 곡률·세그먼트 제한속도 보강 (외부 내비 연결 시 외부 내비 자동 우선)",
+        "descr": "업스트림 순정 내비 ATC(vNAVI 경로주행)에 더해 아이오닉 5 N 고속도로 IC/JC 분기(2km 차선변경)·국도 완만 분기·0x4DC 램프 곡률 보강 (외부 내비 연결 시 외부 내비 자동 우선)",
         "etitle": "Stock CAN NOO & Fork Extension",
-        "edescr": "Supplements upstream stock ADASIS city turns (VehicleNaviRouteDrive) with Ioniq 5 N highway IC/JC exits, gentle arterial forks, 0x4DC ramp curvature, and segment speed limit.",
+        "edescr": "Supplements upstream stock ADASIS city turns (VehicleNaviRouteDrive) with Ioniq 5 N highway IC/JC exits, gentle arterial forks, and 0x4DC ramp curvature.",
         "ctitle": "原车CAN NOO与分流增强",
-        "cdescr": "在原版市区转向基础上补充高速IC/JC分流、国道分流、0x4DC匝道曲率与路段限速。",
+        "cdescr": "在原版市区转向基础上补充高速IC/JC分流、国道分流与0x4DC匝道曲率。",
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle", "risk": "high",
     },
     {
@@ -586,29 +615,13 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "SteerRatioHighSpeedRate",
         "title": "고속 SR 배율(100)",
-        "descr": "40km/h 이상부터 150km/h까지 선형적으로 SR 배율 적용\n(100: 변화 없음, 예: 120 → 95km/h 1.1배, 150km/h 1.2배)",
+        "descr": "40km/h 이상부터 150km/h까지 선형적으로 SR 배율 적용\n(100: 변화 없음, 예: 120 → 95km/h 1.1배, 150km/h 1.2배)\n아이오닉 5 N은 100 권장: 100보다 크면 고속 커브에서 더 안쪽으로 조향합니다.",
         "etitle": "High-Speed SR Ratio(100)",
-        "edescr": "Linearly apply SR multiplier from 40 km/h to 150 km/h\n(100: no change, e.g. 120 -> 1.1x at 95 km/h, 1.2x at 150 km/h)",
+        "edescr": "Linearly apply SR multiplier from 40 km/h to 150 km/h\n(100: no change, e.g. 120 -> 1.1x at 95 km/h, 1.2x at 150 km/h)\nKeep 100 on the Ioniq 5 N: above 100 it steers further inside in fast curves.",
         "ctitle": "高速 SR 倍率(100)",
-        "cdescr": "从 40km/h 到 150km/h 线性应用 SR 倍率\n(100: 无变化，例: 120 → 95km/h 1.1倍，150km/h 1.2倍)",
+        "cdescr": "从 40km/h 到 150km/h 线性应用 SR 倍率\n(100: 无变化，例: 120 → 95km/h 1.1倍，150km/h 1.2倍)\nIoniq 5 N 建议保持 100: 大于 100 时高速弯道会更靠内侧。",
         "min": 50, "max": 150, "default": 100, "unit": 1,
         "display_unit": "percent",
-    },
-    {
-        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
-        "name": "PatchCanSmoothSteerCurve",
-        "title": "조향 S-커브(2차 임계감쇠) 곡률 필터",
-        "descr": "선형 1차 곡률 필터 대신 시작·끝 기울기가 0인 2차 임계감쇠(ζ=1.0, 오버슈트 0%) S-커브 필터 적용 (0: OFF 순정, 1: 표준 S-커브, 2: 강한 S-커브, 재부팅 없이 0.5초 내 반영)",
-        "etitle": "S-Curve Critically Damped Steer Filter",
-        "edescr": "Replaces the 1st-order curvature filter with a critically damped (zeta=1.0, 0% overshoot) 2nd-order S-curve filter for organic wheel motion (0: OFF, 1: Standard, 2: Strong). Applies live.",
-        "ctitle": "S曲线二阶临界阻尼转向滤波",
-        "cdescr": "用二阶临界阻尼(无超调)S曲线滤波替代一阶滤波，使方向盘转动更柔和自然(0: 关, 1: 标准, 2: 强)。实时生效。",
-        "min": 0, "max": 2, "default": 1, "unit": 1, "control": "select",
-        "options": {
-            "ko": ["OFF (순정 1차 필터)", "표준 S-커브 (권장)", "강한 S-커브 (부드러움 우선)"],
-            "en": ["OFF (Stock 1st-order)", "Standard S-Curve (Rec)", "Strong S-Curve (Soft)"],
-            "zh": ["OFF (原版一阶)", "标准S曲线 (推荐)", "强S曲线 (柔和)"],
-        },
     },
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
@@ -636,18 +649,18 @@ PATCH_SETTING_PARAMS = [
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanAutoOvertakeEnable",
         "title": "고속도로 안전 자동 추월 (5중 게이트)",
-        "descr": "고속도로 본선(LinkClass=1) 저속 앞차 감지 시 5중 게이트(좌측 백색 점선·좌BSD·0x162/0x1EA 좌후방 15m·좌전방 속도비례 여유·SPAS 좌측 깜박이 1.5초 예고) 통과 시 안전 추월 및 분기 2km 이내 자동 금지 (CanfdBlinkerKick=1, AutoBlinkerControl=2 필요)",
+        "descr": "고속도로 본선(LinkClass=1) 저속 앞차 감지 시 5중 게이트(좌측 백색 점선·좌BSD·0x162/0x1EA 좌후방 15m·좌전방 속도비례 여유·SPAS 좌측 깜박이 1.0초 예고) 통과 시 안전 추월 및 분기 2km 이내 자동 금지 (크루즈 작동 중에만 동작, CanfdBlinkerKick=1, AutoBlinkerControl=2 필요)",
         "etitle": "Highway Safe Auto Overtake (5-Gate)",
-        "edescr": "Automatically overtakes slow lead vehicles on highways after passing 5 safety gates and 1.5s SPAS pre-signal. Vetoed within fork block distance.",
+        "edescr": "Automatically overtakes slow lead vehicles on highways while cruise is on, after passing 5 safety gates and a 1.0s SPAS pre-signal. Vetoed within fork block distance.",
         "ctitle": "高速安全自动超车(5重门禁)",
-        "cdescr": "高速主线遇慢车时通过5重安全门禁并提前1.5秒开启左转向灯安全超车；分流前2km自动禁用。",
+        "cdescr": "高速主线遇慢车时通过5重安全门禁并提前1.0秒开启左转向灯安全超车；分流前2km自动禁用。",
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle", "risk": "high",
     },
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanAutoOvertakeReturn",
         "title": "추월 완료 후 우측 차로 안전 자동 복귀",
-        "descr": "자동 추월 완료 후(최소 6초 경과) 우측 5중 안전게이트(백색 점선·우BSD·우후방 15m·우전방 속도비례 여유·우측 깜박이 1.5초 예고) 통과 시 원래 차로로 복귀",
+        "descr": "자동 추월 완료 후(최소 6초 경과) 우측 5중 안전게이트(백색 점선·우BSD·우후방 15m·우전방 속도비례 여유·우측 깜박이 1.0초 예고) 통과 시 원래 차로로 복귀",
         "etitle": "Auto Return to Right Lane After Overtake",
         "edescr": "Safely returns to the right lane after passing the overtaken vehicle once all right-side safety gates pass.",
         "ctitle": "超车完成后安全自动回右道",
@@ -1310,6 +1323,13 @@ CARROT_SERV_BRIDGE = """    ### [IONIQ5N_CAN_ATC_NOO_PATCH] 순정 CAN(ADASIS v2
           self.active_carrot = max(self.active_carrot, 6)
 """
 
+CARROT_SERV_SEG_LIMIT_OLD = """      can_seg_lim = float(getattr(CS, "vehicleNaviSegmentSpeedLimit", 0.0))
+      if getattr(CS, "speedLimit", 0) <= 0 and can_seg_lim >= 30.0:
+        self.nRoadLimitSpeed = int(can_seg_lim)
+"""
+CARROT_SERV_SEG_LIMIT_NEW = """      # [IONIQ5N_V81_NO_SEG_LIMIT] vehicleNaviSegmentSpeedLimit is for the log only: an old value here raised the set speed.
+"""
+
 # (v8.0.2: Enforce VehicleNaviAtcHighwaySpeed ceiling across controlled_access LinkClass 1/2/3 so LC 1->2 gore transitions never step above 80)
 CARROT_SERV_RAMP_HW_CAP_OLD = """    if ramp_fork_speed is not None:
       turn_speed = fork_speed = ramp_fork_speed
@@ -1477,6 +1497,17 @@ CARROT_SERV_SPEED_SOURCES_NEW = """    _eff_curve_floor = self.get_effective_cur
 
     desired_speed, source = min(speed_n_sources, key=lambda x: x[0])"""
 
+CARROT_SERV_NEXT_CURVE_OLD = """      speed_n_sources = [
+        (max(cand_spd, v_ego_kph + 15.0 if (_uw_active or _post_turn_done) else v_ego_kph), cand_src)
+        if (cand_src == "vturn" or ("""
+CARROT_SERV_NEXT_CURVE_NEW = """      # [IONIQ5N_V81_NEXT_CURVE] Release only the curve the car is leaving. vturn_speed is signed (+ right, - left);
+      # the other sign is the next curve, and the car must be free to slow down for it.
+      _uw_side = -_uw_sgn if _uw_active else (-1 if self.atcType == "turn left" else 1)
+      _uw_next_curve = vturn_speed * _uw_side < 0
+      speed_n_sources = [
+        (max(cand_spd, v_ego_kph + 15.0 if (_uw_active or _post_turn_done) else v_ego_kph), cand_src)
+        if ((cand_src == "vturn" and not _uw_next_curve) or ("""
+
 # ---------------------------------------------------------------------------
 # 6b. carrot_man.py (v5.0: Dynamic intersection-only lower limit for vturn_speed)
 # ---------------------------------------------------------------------------
@@ -1643,6 +1674,7 @@ DH_INIT_NEW = """    self.tbt_lane_signal = False  # [IONIQ5N_V50_DH_INIT]
     self.tbt_lane_signal_dir = BLINKER_NONE
     self.tbt_lamp_lit_dir = BLINKER_NONE
     self.tbt_lamp_lit_since = 0.0
+    self.atc_repeat_time = 0.0
     self._tbt_admitted = False
     self._turn_peak_steer = 0.0
     self._turn_yaw_accum = 0.0
@@ -1839,13 +1871,16 @@ DH_DASHED_CLEAR_OLD = """    atc_inputs_clear = (
     )
     # Only known white/blue dashed and inner-dashed lines qualify for continuous retry.
     atc_dashed_clear = atc_inputs_clear and side.lane_line_info_raw in (10, 15, 30, 35)"""
-DH_DASHED_CLEAR_NEW = """    _is_left_atc = (self.atc_type in ('fork left', 'atc left'))  # [IONIQ5N_V802_SAFE_GATE]
+DH_DASHED_CLEAR_NEW = """    _is_left_atc = (self.atc_type in ('fork left', 'atc left'))  # [IONIQ5N_V81_SAFE_GATE]
     _side_name = 'left' if _is_left_atc else 'right'
     _rear_blk = getattr(carstate, 'tbtLeftRearBlocked', True) if _is_left_atc else getattr(carstate, 'tbtRightRearBlocked', True)
     _bsd_now = getattr(carstate, 'leftBlindspot', True) if _is_left_atc else getattr(carstate, 'rightBlindspot', True)
     _exp_lamp = BLINKER_LEFT if _is_left_atc else BLINKER_RIGHT
-    _lamp_pre_ok = (self.tbt_lamp_lit_dir == _exp_lamp and self.tbt_lamp_lit_since > 0.0 and (atc_now - self.tbt_lamp_lit_since) >= 1.0)
-    _lamp_ok = (not self.patchCanKickEnabled) or _lamp_pre_ok
+    # The lamp must still be driven: carState reports it for about 0.5 s after its request ended.
+    _lamp_pre_ok = (self.tbt_lamp_lit_dir == _exp_lamp and self.tbt_lamp_lit_since > self.atc_repeat_time and (atc_now - self.tbt_lamp_lit_since) >= 1.0 and
+                    0. <= atc_now - self.indicator_journal_time < .2)
+    # Upstream changes lanes to the right by itself without a lamp when the kick is off; to the left it never does.
+    _lamp_ok = _lamp_pre_ok or (not self.patchCanKickEnabled and not _is_left_atc)
     _atc_dir_allowed = right_atc_lane_change or (self.atc_type in ('fork right', 'atc right')) or (self.patchCanLeftAtcAutoLc and _is_left_atc)
     _atc_no_enterable_lane = (
       atc_lane_change_only and side is not None and
@@ -2008,7 +2043,7 @@ DH_MANUAL_TURN_PROMO_OLD = """      if self.maneuver_type == "lane_change" and n
       ):
         self.maneuver_type = "turn"
         self.lane_change_state = LaneChangeState.off"""
-DH_MANUAL_TURN_PROMO_NEW = """      _mst_steer = float(getattr(carstate, "steeringAngleDeg", 0.0))  # [IONIQ5N_V74_MANUAL_TURN_PROMO]
+DH_MANUAL_TURN_PROMO_NEW = """      _mst_steer = float(getattr(carstate, "steeringAngleDeg", 0.0))  # [IONIQ5N_V81_MANUAL_TURN_PROMO]
       _promo_dir = getattr(self, "_manual_turn_promo_dir", BLINKER_NONE)
       if (_promo_dir != BLINKER_NONE and (
         not getattr(self, "patchCanLowSpeedManualTurn", True) or
@@ -2023,9 +2058,11 @@ DH_MANUAL_TURN_PROMO_NEW = """      _mst_steer = float(getattr(carstate, "steeri
         not trailer_maneuver_blocked and self.turn_disable_count == 0 and
         self.maneuver_type in ("none", "lane_change") and
         self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting) and
+        # openpilot itself holds 45 deg on a tight curve. Only the driver's own steering starts this turn; the latch above keeps it.
+        carstate.steeringPressed and
         math.isfinite(v_ego) and v_ego < (30.0 / 3.6) and math.isfinite(_mst_steer) and (
-          (blinker_state == BLINKER_LEFT and _mst_steer >= 45.0) or
-          (blinker_state == BLINKER_RIGHT and _mst_steer <= -45.0)
+          (blinker_state == BLINKER_LEFT and _mst_steer >= 45.0 and carstate.steeringTorque > 0) or
+          (blinker_state == BLINKER_RIGHT and _mst_steer <= -45.0 and carstate.steeringTorque < 0)
         )
       )
       if _manual_sharp_turn:
@@ -2039,6 +2076,34 @@ DH_MANUAL_TURN_PROMO_NEW = """      _mst_steer = float(getattr(carstate, "steeri
         self.maneuver_type = "turn"
         self.lane_change_state = LaneChangeState.off"""
 
+# v8.1: the turn gates (_atc_turn_early_block, _atc_wrong_lane_turn) keep the state in off, so upstream's blind-spot/front check
+# before an automatic turn (preLaneChange only) was skipped. Below 30 km/h upstream does not check either; that is unchanged.
+DH_PENDING_TURN_OLD = """        side is not None and self.lane_change_state == LaneChangeState.preLaneChange and
+        self.atc_type == ("turn left" if target_left else "turn right") and 0. <= turn_distance <= 40.
+      )
+      if pending_turn and new_type == "turn":"""
+DH_PENDING_TURN_NEW = """        side is not None and (self.lane_change_state == LaneChangeState.preLaneChange or (  # [IONIQ5N_V81_PENDING_FROM_OFF]
+          self.lane_change_state == LaneChangeState.off and self.turn_direction == TurnDirection.none and not below_lane_change_speed)) and
+        self.atc_type == ("turn left" if target_left else "turn right") and -50. <= turn_distance <= 40.
+      )
+      # Holding a turn the driver already steers into would start a lane change by driver torque instead.
+      _driver_turns_in = carstate.steeringPressed and ((carstate.steeringTorque > 0) if target_left else (carstate.steeringTorque < 0))
+      if pending_turn and new_type == "turn" and not _driver_turns_in and turn_distance < 0.:
+        new_type = "lane_change"  # past the turn point: a held turn must not start late, even when the way is clear now
+      if pending_turn and new_type == "turn" and not _driver_turns_in:"""
+
+# After a confirmed crossing, a new navigation signal (lamp lit >= 1.0 s) may make the next change like a lever press does.
+DH_SIGNALLED_REPEAT_OLD = """            if self.next_lane_change and driver_enabled and stalk_press == blinker_state:"""
+DH_SIGNALLED_REPEAT_NEW = """            if self.next_lane_change and driver_enabled and (stalk_press == blinker_state or  # [IONIQ5N_V81_SIGNALLED_REPEAT]
+                                                             (self._tbt_admitted and self.atc_repeat_crossed and
+                                                              self.tbt_lamp_lit_since > self.atc_repeat_time)):"""
+# The permission of the finished change is still valid for 1-2 frames. Only a lamp lit after that change asks for the next one.
+DH_REPEAT_TIME_OLD = """              self.atc_repeat_crossed = crossed
+"""
+DH_REPEAT_TIME_NEW = """              self.atc_repeat_crossed = crossed
+              self.atc_repeat_time = atc_now  # [IONIQ5N_V81_REPEAT_TIME] the next signal must be lit after this
+"""
+
 # Seal auto_lane_change_trigger bypass so pure ATC never crosses solid lines or skips rear/front radar!
 DH_SEAL_BYPASS_OLD = """              if can_start and atc_lane_change_only and not torque_applied:
                 oem_bsd = getattr(carstate, "leftBlindspotOem" if target_left else "rightBlindspotOem", False)
@@ -2046,7 +2111,7 @@ DH_SEAL_BYPASS_OLD = """              if can_start and atc_lane_change_only and 
                 # Raw 0 also occurs on cars without OEM lane-type input. Retain their geometry path.
                 if right_atc_lane_change and side.lane_line_info_raw != 0:
                   can_start = can_start and (atc_dashed_ready if side.lane_line_info_mod in (0, 5) else atc_inputs_clear)"""
-DH_SEAL_BYPASS_NEW = """              # [IONIQ5N_V75_NO_BYPASS] Never allow pure ATC or native TBT/overtake auto-LC to cross solid lines or skip radar/BSD safety!
+DH_SEAL_BYPASS_NEW = """              # [IONIQ5N_V81_NO_BYPASS] Never allow pure ATC or native TBT/overtake auto-LC to cross solid lines or skip radar/BSD safety!
               if can_start and (right_atc_lane_change or atc_lane_change_only) and not torque_applied:
                 oem_bsd = getattr(carstate, "leftBlindspotOem" if target_left else "rightBlindspotOem", False)
                 can_start = (not earlier_exit) and (not oem_bsd) and atc_dashed_ready
@@ -2054,7 +2119,9 @@ DH_SEAL_BYPASS_NEW = """              # [IONIQ5N_V75_NO_BYPASS] Never allow pure
                 _tside = 'left' if self.tbt_lane_signal_dir == BLINKER_LEFT else 'right'
                 _trear = getattr(carstate, 'tbtLeftRearBlocked', True) if _tside == 'left' else getattr(carstate, 'tbtRightRearBlocked', True)
                 _tbsd = getattr(carstate, 'leftBlindspot', True) if _tside == 'left' else getattr(carstate, 'rightBlindspot', True)
-                if (side.lane_line_info_raw not in (10, 15, 30, 35) or _tbsd or _trear or
+                if (side.lane_line_info_raw not in (10, 15, 30, 35) or _tbsd or _trear or (earlier_exit and _tside in self.atc_type) or not atc_valid or
+                    not (line_stamp > 0 and 0 <= atc_now - line_stamp < .35) or self.atc_type.endswith('canceled') or
+                    getattr(carstate, _tside + 'BlindspotOem', False) or not getattr(carstate, 'tbtRearInputsAvailable', False) or
                     side.bsd_hold_counter > 0 or side.side_object_detected or
                     not side_front_clear(radarState, _tside, v_ego=v_ego, gap_sec=self.patchCanSideSafeGapSec, cs=carstate)):
                   can_start = False"""
@@ -2227,6 +2294,16 @@ class TbtBlinker:
       self.ready_since, self.geom_drop_since, self.geom_drop_total = None, None, 0.0
       return self.cancel('inputs', now, hard=False) if self.phase in ('waiting', 'changing', 'finishing') else None
 
+    # A change that has begun goes on after a touch or a route change, so its signal stays on too. Counter-steering refuses it.
+    # "busy" does not matter here: a push along the change makes DesireHelper ask for the same signal through the ATC source.
+    state, direction = str(model.meta.laneChangeState), str(model.meta.laneChangeDirection)
+    crossing = (self.phase in ('waiting', 'changing', 'finishing') and now - self.started <= MANEUVER_TIMEOUT_SEC and
+                state in ('laneChangeStarting', 'laneChangeFinishing') and direction == self.side)
+    countered = cs.steeringPressed and (cs.steeringTorque < 0 if self.side == 'left' else cs.steeringTorque > 0)
+    if crossing and not (countered or manual or (cs.rightBlinker if self.side == 'left' else cs.leftBlinker)):
+      self.phase = self.reason = 'finishing' if state == 'laneChangeFinishing' else 'changing'
+      return ('tbt_display' if self.display_only else 'lane', self.side)
+
     distance = nav.xDistToTurn
     if nav.xTurnInfo in (2, 4):
       req_side = 'right'
@@ -2253,10 +2330,12 @@ class TbtBlinker:
     if previous is not None and distance > previous + 30:
       if self.phase in ('waiting', 'changing', 'finishing'):
         return self.cancel('route_jump', now, hard=False)
-      if self.phase == 'cancelled' and self.cancel_reason == 'turn_started':
+      if self.phase == 'cancelled' and self.cancel_reason in ('turn_started', 'driver_opposite'):
         self._reset_maneuver('route_next')
       elif self.phase == 'idle':
         self.ready_since, self.geom_drop_since, self.geom_drop_total = None, None, 0.0
+    if str(nav.atcType).endswith('canceled'):  # the driver refused this fork, not the next route point
+      return self.cancel('driver_opposite', now, hard=True)
     opp_blinker = cs.rightBlinker if self.side == 'left' else cs.leftBlinker
     if manual or opp_blinker:
       if self.phase == 'idle':
@@ -2271,7 +2350,9 @@ class TbtBlinker:
         if not self.cancelled_hard:
           self.cancelled_at = now
         return None
-      return self.cancel('driver', now, hard=False)
+      # Counter-steering during the change refuses it. Any other touch may be tried again.
+      refused = countered and (crossing or self.phase in ('changing', 'finishing'))
+      return self.cancel('driver_opposite' if refused else 'driver', now, hard=refused)
     if busy and self.phase in ('waiting', 'changing', 'finishing'):
       return self.cancel('atc', now, hard=False)
 
@@ -2383,6 +2464,19 @@ class AutoOvertakeBlinker:
     self.reason = reason
     return None
 
+  def _crossing(self, now, cs, model):
+    # The change has begun. It goes on after a touch, gas, brake or route change, so its signal must stay on too.
+    if (cs is None or model is None or now - self.started > MANEUVER_TIMEOUT_SEC or
+        self.phase not in ('waiting', 'changing', 'finishing', 'returning_wait', 'returning')):
+      return False
+    returning = self.phase in ('returning_wait', 'returning')
+    if cs.leftBlinker if returning else cs.rightBlinker:
+      return False
+    if cs.steeringPressed and (cs.steeringTorque > 0 if returning else cs.steeringTorque < 0):
+      return False  # the driver counter-steers: DesireHelper stops the change
+    return (str(model.meta.laneChangeState) in ('laneChangeStarting', 'laneChangeFinishing') and
+            str(model.meta.laneChangeDirection) == ('right' if returning else 'left'))
+
   @staticmethod
   def _left_lane_faster(radar, lead_v):
     """Ensure the left lane is either clear or meaningfully faster than the slow lead (+10 kph)."""
@@ -2396,15 +2490,22 @@ class AutoOvertakeBlinker:
       return False
 
   def update(self, now, *, enabled, valid, cs, model, nav, radar, params=None,
-             manual=False, busy=False, gap_sec=0.9):
+             manual=False, busy=False, gap_sec=0.9, cruise=True):
     gap = self.last_time is not None and not 0 <= now - self.last_time <= .35
     self.last_time = now
-    if not enabled or not valid or gap or cs is None or model is None or radar is None:
+    crossing = not manual and self._crossing(now, cs, model)
+    if not enabled or not valid or gap or cs is None or model is None or radar is None or not (cruise or crossing):
       self.slow_since = self.ready_since = None
       if self.phase in ('waiting', 'changing', 'finishing', 'returning_wait', 'returning'):
         return self._abort('disabled', now, 5.0)
       self.phase, self.reason = 'idle', 'disabled'
       return None
+
+    if crossing:
+      returning = self.phase in ('returning_wait', 'returning')
+      self.phase = self.reason = 'returning' if returning else (
+        'finishing' if str(model.meta.laneChangeState) == 'laneChangeFinishing' else 'changing')
+      return ('lane', 'right' if returning else 'left')
 
     # Read live-tunable overtake thresholds
     allow_return = bool(_read_param_int(params, 'PatchCanAutoOvertakeReturn', 1))
@@ -2414,10 +2515,15 @@ class AutoOvertakeBlinker:
 
     # HARD VETO #1: Highway mainline only (LinkClass == 1)
     if int(getattr(cs, 'vehicleNaviLinkClass', 0)) != 1:
+      self.slow_since = self.ready_since = None
       return self._abort('not_highway', now, 3.0) if self.phase != 'idle' else None
 
     # HARD VETO #2: Upcoming highway fork / turn within block_dist (default 2000m) -> NEVER overtake!
-    if nav is not None and nav.xTurnInfo in (1, 2, 3, 4, 7) and 0 < float(nav.xDistToTurn) <= block_dist:
+    # Read the car's own route too: with VehicleNaviRouteDrive off it does not reach carrotMan.
+    turns = [(getattr(cs, 'vehicleNaviTurnInfo', -1), getattr(cs, 'vehicleNaviTurnDistance', 0.0))]
+    if nav is not None:
+      turns.append((nav.xTurnInfo, nav.xDistToTurn))
+    if any(info in (1, 2, 3, 4, 7) and 0 < float(dist) <= block_dist for info, dist in turns):
       self.slow_since = self.ready_since = None
       if self.phase != 'idle':
         return self._abort('fork_veto_2km', now, 5.0)
@@ -2428,12 +2534,14 @@ class AutoOvertakeBlinker:
     if (manual or cs.steeringPressed or cs.brakePressed or cs.gasPressed or
         not cs.canValid or cs.trailerConnected or str(cs.gearShifter) != 'drive' or
         cs.steerFaultTemporary or cs.steerFaultPermanent or abs(float(cs.steeringAngleDeg)) > 15.0):
+      self.slow_since = self.ready_since = None  # confirm the slow car again after a driver input
       return self._abort('driver_or_fault', now, 8.0) if self.phase != 'idle' else None
 
     v_ego = float(cs.vEgo)
     v_cruise = float(getattr(cs, 'vCruise', 0.0)) / 3.6 if float(getattr(cs, 'vCruise', 0.0)) > 1.0 else float(cs.cruiseState.speed)
     curv_tgt = float(getattr(cs, 'vehicleNaviCurveTargetSpeed', 0.0))
     if curv_tgt > 0 and curv_tgt < v_cruise * 3.6 - 5.0:
+      self.slow_since = self.ready_since = None
       return self._abort('curve_ahead', now, 5.0) if self.phase in ('waiting', 'returning_wait') else None
 
     state = str(model.meta.laneChangeState)
@@ -2629,6 +2737,12 @@ BS_UPDATE_NEW = """    stock_atc_settings = (auto_fresh and getattr(sm['carrotMa
     if auto is None and _ot_auto is not None:
       auto = _ot_auto
       tbt_auto = _ot_auto"""
+
+BS_OVERTAKE_ACC_OLD = """                               valid=_tbt_valid, cs=cs,
+"""
+BS_OVERTAKE_ACC_NEW = """                               # [IONIQ5N_V81_OVERTAKE_ACC] latActive stays on without cruise (AlwaysLateral)
+                               valid=_tbt_valid, cruise=sm['carControl'].enabled, cs=cs,
+"""
 
 BS_LEASE_OLD = """                        'tbt_lane_request': (hold['id'] if kick and hold and not voice_hold and
                           tbt_auto == ('lane', 'right') and hold['source'] == 'lane' and hold['direction'] == 'right' else None),"""
@@ -3461,7 +3575,9 @@ MHUD_SET_SPEED_NEW = """  def _draw_set_speed_clean(self, rect: rl.Rectangle) ->
                          font=self._font_display, border_width=0.5, shadow_offset=1.5, align="right_top", y_offset=0.0)
       pill_y += 40
 
-    if 0.0 < curve_speed < 250.0:
+    # [IONIQ5N_V81_CLEAN_SET_SPEED] The pill above already shows this curve once it limits the speed.
+    _curve_shown = ov.active and ov.label in ("curve", "ramp") and abs(ov.speed_kph - curve_speed) < 1.5
+    if 0.0 < curve_speed < 250.0 and not _curve_shown:
       disp_curve = curve_speed * (1.0 if ui_state.is_metric else KM_TO_MILE)
       curve_text = str(int(round(disp_curve)))
       curve_lbl = "램프" if curve_is_ramp else "커브"
@@ -3521,14 +3637,24 @@ DISPATCHER_AFTER_GITPULL_NEW = '''      result = jobs.result_from_log(job, rc, u
               os.remove(_fb_st)
           except OSError:
             pass
-      if rc == 0 and os.path.exists("/data/carrot_patch/apply_patch.py"):  # [IONIQ5N_CAN_ATC_NOO_PATCH]
+      if os.path.exists("/data/carrot_patch/apply_patch.py"):  # [IONIQ5N_V81_PATCH_RESULT]
+        # The reset above removed the patch, so it has to go back in even when the update itself failed.
         jobs.append(job, "\\n$ re-applying Ioniq5N patch after git pull...\\n")
-        rc_chk = await jobs.stream_exec(job, ["python3", "/data/carrot_patch/apply_patch.py", "--repo", repo_dir, "--check"], cwd=repo_dir, timeout=45)
-        if rc_chk == 0:
-          await jobs.stream_exec(job, ["python3", "/data/carrot_patch/apply_patch.py", "--repo", repo_dir], cwd=repo_dir, timeout=45)
-        else:
-          jobs.append(job, "\\n[WARN] full patch check failed on new upstream; keeping UI Patch Pull hook only.\\n")
-          await jobs.stream_exec(job, ["python3", "/data/carrot_patch/apply_patch.py", "--repo", repo_dir, "--ui-only"], cwd=repo_dir, timeout=30)
+        patch_cmd = ["python3", "/data/carrot_patch/apply_patch.py", "--repo", repo_dir]
+        rc_patch = await jobs.stream_exec(job, [*patch_cmd, "--check"], cwd=repo_dir, timeout=45)
+        if rc_patch == 0:
+          rc_patch = await jobs.stream_exec(job, patch_cmd, cwd=repo_dir, timeout=45)
+        if rc_patch != 0:
+          jobs.append(job, "\\n[WARN] full patch failed on this upstream version; keeping UI Patch Pull hook only.\\n")
+          await jobs.stream_exec(job, [*patch_cmd, "--ui-only"], cwd=repo_dir, timeout=30)
+          # A green result would offer a reboot into the version without the patch. The web page shows the end of the log,
+          # and with an update_summary it would show "New Updates" instead of the failure, so leave that out.
+          patch_error = "패치가 적용되지 않았습니다. 지금 재부팅하면 패치 없이 동작합니다. 새 패치가 나온 뒤 '패치 pull'을 누르세요. (patch not applied)"
+          jobs.append(job, "\\n" + patch_error)
+          jobs.finish(job, ok=False, result={"ok": False, "error": patch_error, "error_code": "PATCH_NOT_APPLIED"})
+          return
+        if rc != 0:
+          jobs.append(job, "\\n업데이트는 실패했고, 이전 버전에 패치를 다시 적용했습니다. Git 오류는 위 로그를 보세요. (update failed, see the Git error above)")
       jobs.finish(job, ok=rc == 0, result=result)
       return
 
@@ -3733,131 +3859,31 @@ CONTROLSD_SR_NEW = """    try:  # [IONIQ5N_V47_CONTROLSD_SR]
                                            float(getattr(CS, "vEgo", 0.0)))"""
 
 # ---------------------------------------------------------------------------
-# 18b. v7.7 Organic S-Curve Curvature Filter (controlsd.py) & Tanh Nonlinear Friction (latcontrol_torque.py)
+# 18b. v8.1 Non-finite curvature guard (controlsd.py) & v7.7 Tanh Nonlinear Friction (latcontrol_torque.py)
 # ---------------------------------------------------------------------------
-CONTROLSD_SCURVE_INIT_ANCHOR = "    self.carrot_controls = CarrotControls(self.CP)"
-CONTROLSD_SCURVE_INIT_ADD = """    self._scurve_curv = 0.0  # [IONIQ5N_V77_SCURVE_INIT]
-    self._scurve_curv_rate = 0.0
-    self._scurve_mode = 0
-    self._scurve_prev_lanefull = None
-    self._scurve_param_cnt = 0"""
-
-CONTROLSD_SCURVE_FN_OLD = """    def smooth_value(val, prev_val, tau):
-      alpha = 1 - np.exp(-DT_CTRL / tau) if tau > 0 else 1
-      return alpha * val + (1 - alpha) * prev_val
-
-    if not CC.latActive:
+# v8.1: the v7.7-v7.9.3 S-curve filter was removed. It added lag inside the lane-path loop, which is
+# weakly damped, and fed target wobble to the wheel. Upstream's filter is used again. Only a
+# non-finite guard is kept: upstream lets NaN latch in self.desired_curvature and in the torque integrator,
+# and rate-limits an infinite target into a full turn. Finite inputs give exactly the upstream command.
+CONTROLSD_LAT_INPUTS_OLD = """    CC.latActive = CC.latActive and lateral_ready
+"""
+CONTROLSD_LAT_INPUTS_NEW = """    # [IONIQ5N_V81_LAT_INPUTS] self.curvature contains angle, speed, roll and steer ratio. NaN would stay in the
+    # torque integrator for the whole drive, so do not steer on such a frame.
+    lat_inputs_ok = math.isfinite(self.curvature) and math.isfinite(CS.vEgo)
+    CC.latActive = CC.latActive and lateral_ready and lat_inputs_ok
+"""
+CONTROLSD_CURV_HOLD_OLD = """    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)"""
+CONTROLSD_CURV_HOLD_NEW = """    # [IONIQ5N_V81_CURV_HOLD] Hold the last curvature while the target is not finite, for at most 0.5 s (when a silent
+    # model also counts as dead). Then turn lateral off and follow the wheel until the target is finite again.
+    self._bad_target_frames = 0 if math.isfinite(new_desired_curvature) else getattr(self, "_bad_target_frames", 0) + 1
+    if self._bad_target_frames > 50:
+      if self._bad_target_frames == 51:
+        cloudlog.error("lateral off: curvature target not finite")
+      CC.latActive = False
       new_desired_curvature = self.curvature
-    elif parallax is not None and parallax.parallaxMode == 2:
-      new_desired_curvature = parallax.parallaxCurvature
-    elif self.is_vw_meb:"""
-CONTROLSD_SCURVE_FN_NEW = """    def smooth_value(val, prev_val, tau):
-      alpha = 1 - np.exp(-DT_CTRL / tau) if tau > 0 else 1
-      return alpha * val + (1 - alpha) * prev_val
-
-    # [IONIQ5N_V79_SCURVE_FN] 2nd-order critically damped (zeta=1.0, 0% overshoot) S-curve filter
-    _sc_cnt = getattr(self, "_scurve_param_cnt", 0) - 1
-    _sc_mode = getattr(self, "_scurve_mode", 0)
-    if _sc_cnt <= 0:
-      _sc_cnt = 50
-      try:
-        _raw_sc = self.params.get("PatchCanSmoothSteerCurve") if hasattr(self.params, "get") else None
-        if _raw_sc is None and hasattr(self.params, "get_default_value"):
-          _raw_sc = self.params.get_default_value("PatchCanSmoothSteerCurve")
-        if _raw_sc is not None:
-          _txt_sc = _raw_sc.decode("utf-8", errors="ignore").strip() if isinstance(_raw_sc, (bytes, bytearray)) else str(_raw_sc).strip()
-          _new_sc = int(float(_txt_sc)) if _txt_sc else 1
-        else:
-          _new_sc = int(self.params.get_int("PatchCanSmoothSteerCurve"))
-        _new_sc = 0 if _new_sc < 0 else (2 if _new_sc > 2 else _new_sc)
-      except Exception:
-        _new_sc = 0
-      if _new_sc != _sc_mode:
-        self._scurve_curv = float(getattr(self, "desired_curvature", 0.0))
-        self._scurve_curv_rate = 0.0
-        _sc_mode = _new_sc
-      self._scurve_mode = _sc_mode
-    self._scurve_param_cnt = _sc_cnt
-    if getattr(self, "_scurve_prev_lanefull", None) != self.lanefull_mode_enabled:
-      self._scurve_curv = float(getattr(self, "desired_curvature", 0.0))
-      self._scurve_curv_rate = 0.0
-      self._scurve_prev_lanefull = self.lanefull_mode_enabled
-
-    def smooth_scurve(target, prev_val, tau, mode):
-      if mode <= 0:
-        out = smooth_value(target, prev_val, tau)
-        self._scurve_curv = float(out)
-        self._scurve_curv_rate = 0.0
-        return out
-      min_tau = 0.05 if mode == 1 else 0.06
-      eff_tau = max(float(tau), min_tau) if (math.isfinite(tau) and float(tau) < 10.0) else min_tau
-      omega = (2.0 if mode == 1 else 1.5) / eff_tau
-      if omega * DT_CTRL > 0.5:
-        omega = 0.5 / DT_CTRL
-      _fb_curv = float(prev_val) if math.isfinite(prev_val) else (
-        float(self.curvature) if math.isfinite(getattr(self, "curvature", 0.0)) else 0.0
-      )
-      _cur_x = getattr(self, "_scurve_curv", math.nan)
-      x = _cur_x if math.isfinite(_cur_x) else _fb_curv
-      _cur_v = getattr(self, "_scurve_curv_rate", 0.0)
-      v = _cur_v if math.isfinite(_cur_v) else 0.0
-      t_val = float(target) if math.isfinite(target) else x
-      a = omega * omega * (t_val - x) - 2.0 * omega * v
-      v = v + a * DT_CTRL
-      x = x + v * DT_CTRL
-      self._scurve_curv = x
-      self._scurve_curv_rate = v
-      return x
-
-    if not CC.latActive:
-      new_desired_curvature = self.curvature
-      self._scurve_curv = float(self.curvature) if math.isfinite(self.curvature) else 0.0
-      self._scurve_curv_rate = 0.0
-    elif parallax is not None and parallax.parallaxMode == 2:
-      new_desired_curvature = parallax.parallaxCurvature
-      self._scurve_curv = float(parallax.parallaxCurvature) if math.isfinite(parallax.parallaxCurvature) else 0.0
-      self._scurve_curv_rate = 0.0
-    elif self.is_vw_meb:"""
-
-CONTROLSD_SCURVE_USE_OLD = """      if len(lat_plan.curvatures) == 0:
-        new_desired_curvature = self.curvature
-      else:
-        curvature = get_lag_adjusted_curvature(self.CP, CS.vEgo, lat_plan.psis, lat_plan.curvatures, steer_actuator_delay + lat_smooth_seconds, lat_plan.distances)
-        new_desired_curvature = smooth_value(curvature, self.desired_curvature, lat_smooth_seconds)
-    else:
-      target_curvature = model_v2.action.desiredCurvature
-      laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
-      new_desired_curvature = smooth_value(target_curvature, self.desired_curvature, laneless_tau)
-
-    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)"""
-
-CONTROLSD_SCURVE_USE_NEW = """      if len(lat_plan.curvatures) == 0:  # [IONIQ5N_V793_SCURVE_USE]
-        new_desired_curvature = self.curvature
-        self._scurve_curv = float(self.curvature) if math.isfinite(self.curvature) else 0.0
-        self._scurve_curv_rate = 0.0
-      else:
-        curvature = get_lag_adjusted_curvature(self.CP, CS.vEgo, lat_plan.psis, lat_plan.curvatures, steer_actuator_delay + lat_smooth_seconds, lat_plan.distances)
-        _sc_v_ok = math.isfinite(CS.vEgo) and float(CS.vEgo) >= 8.33
-        _sc_m_ln = getattr(self, "_scurve_mode", 0) if _sc_v_ok else 0
-        new_desired_curvature = smooth_scurve(curvature, self.desired_curvature, lat_smooth_seconds, _sc_m_ln)
-    else:
-      target_curvature = model_v2.action.desiredCurvature
-      laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
-      # v7.9.3: Keep stock 1st-order smooth_value in laneless mode (no lookahead compensation;
-      # avoids doubling low-speed 0.26s lag & curve-entry phase lag) with NaN/tau guards & bumpless sync.
-      _ll_t = float(target_curvature) if math.isfinite(target_curvature) else (
-        float(self.desired_curvature) if math.isfinite(getattr(self, "desired_curvature", 0.0)) else 0.0
-      )
-      _ll_tau = float(laneless_tau) if (math.isfinite(laneless_tau) and float(laneless_tau) >= 0.0) else 0.10
-      new_desired_curvature = smooth_scurve(_ll_t, self.desired_curvature, _ll_tau, 0)
-
-    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
-    if getattr(self, "_scurve_mode", 0) > 0 and math.isfinite(self.desired_curvature) and math.isfinite(new_desired_curvature):
-      if abs(self.desired_curvature - new_desired_curvature) > 1e-9:
-        if (new_desired_curvature > self.desired_curvature and getattr(self, "_scurve_curv_rate", 0.0) > 0.0) or (
-            new_desired_curvature < self.desired_curvature and getattr(self, "_scurve_curv_rate", 0.0) < 0.0):
-          self._scurve_curv_rate = 0.0
-        self._scurve_curv = float(self.desired_curvature)"""
+    curvature_limited = False
+    if lat_inputs_ok and math.isfinite(new_desired_curvature):
+      self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)"""
 
 LATTORQUE_INIT_ANCHOR = "    self.friction_default = self.torque_params.friction"
 LATTORQUE_INIT_ADD = "    self._tanh_fric_scale = 0.0  # [IONIQ5N_V77_TANH_INIT]"
@@ -4112,17 +4138,23 @@ LAUNCH_BUILD_NEW = """  FORCE_REBUILD=0
 
 
 def patch_car_capnp(text: str) -> tuple[str, str]:
-    if "vehicleNaviLinkClass @152" in text:
+    present = [name for name, _, _ in CAPNP_FIELDS if re.search(rf"\b{name} @\d+", text)]
+    if len(present) == len(CAPNP_FIELDS):
         return text, "already"
+    if present:
+        raise RuntimeError(f"car.capnp has only some of the patch fields: {present}")
     m = re.search(r"^struct CarState\b.*?(?=^\})", text, re.M | re.S)
     if not m:
         raise RuntimeError("struct CarState not found in car.capnp")
-    cs_block = m.group(0)
-    used_ords = {int(x) for x in re.findall(r"@(\d+)\b", cs_block)}
-    collisions = sorted(set(range(149, 153)) & used_ords)
-    if collisions:
-        raise RuntimeError(f"car.capnp CarState ordinal collision with upstream: {collisions}")
-    return insert_after(text, CAPNP_ANCHOR, CAPNP_ADDITION, "vehicleNaviLinkClass @152")
+    # Upstream keeps adding CarState fields, so follow its last one instead of assuming a number.
+    # Fields must stay contiguous: capnp rejects gaps and duplicates when the schema is compiled.
+    fields = [(int(f.group(1)), f) for f in re.finditer(r"^  \w+ @(\d+) ?:[^\n]*$", m.group(0), re.M)]
+    last, tail = max(fields, key=lambda f: f[0])
+    if last != max(int(x) for x in re.findall(r"@(\d+)\b", m.group(0))):
+        raise RuntimeError("highest car.capnp CarState ordinal is not a top-level field")
+    lines = [f"  {name} @{last + 1 + i} :{typ}; # {note}" for i, (name, typ, note) in enumerate(CAPNP_FIELDS)]
+    pos = m.start() + tail.end()
+    return text[:pos] + "\n" + "\n".join(lines) + text[pos:], "applied"
 
 
 def patch_carrot_settings_json(text: str) -> tuple[str, str]:
@@ -4190,7 +4222,7 @@ def patch_carrot_settings_json(text: str) -> tuple[str, str]:
 
 
 def patch_params_keys(text: str) -> tuple[str, str]:
-    obsolete = ('"PatchCanCityTurnEnable"', '"PatchCanTurnMinAngle"', '"PatchCanDestStopEnable"', '"PatchCanNooForkMaxSpeed"')
+    obsolete = ('"PatchCanCityTurnEnable"', '"PatchCanTurnMinAngle"', '"PatchCanDestStopEnable"', '"PatchCanNooForkMaxSpeed"', '"PatchCanSmoothSteerCurve"')
     lines = text.splitlines(keepends=True)
     kept = [ln for ln in lines if not any(k in ln for k in obsolete)]
     pruned = len(kept) != len(lines)
@@ -4230,7 +4262,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             repo / "openpilot/selfdrive/carrot/server/features/tools/dispatcher.py",
             [
                 ("dispatcher:repo_lock", lambda t: replace_once(t, DISPATCHER_LOCK_OLD, DISPATCHER_LOCK_NEW, "[IONIQ5N_REPO_LOCK]")),
-                ("dispatcher:patch_git_pull", lambda t: replace_once(t, DISPATCHER_AFTER_GITPULL_ANCHOR, DISPATCHER_AFTER_GITPULL_NEW, "[IONIQ5N_V76_FB_CLEAR]")),
+                ("dispatcher:patch_git_pull", lambda t: replace_once(t, DISPATCHER_AFTER_GITPULL_ANCHOR, DISPATCHER_AFTER_GITPULL_NEW, "[IONIQ5N_V81_PATCH_RESULT]")),
             ],
         ),
         (
@@ -4241,6 +4273,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             ],
         ),
     ]
+
+    keys_h = repo / "openpilot/common/params_keys.h"
+    if ui_only and keys_h.exists() and PARAMS_KEYS_ANCHOR in keys_h.read_text(encoding="utf-8"):
+        # The manager deletes every setting whose key is not registered. Keep the keys, so the values survive until the patch fits again.
+        plan.append((keys_h, [("params_keys:keep_settings", patch_params_keys)]))
 
     if not ui_only:
         gen_dbc = repo / "opendbc_repo/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc"
@@ -4305,7 +4342,9 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("carrot_serv:hw_2km_fork", lambda t: replace_once(t, CARROT_SERV_FORK_DIST_OLD, CARROT_SERV_FORK_DIST_NEW, "[IONIQ5N_V63_EARLY_TURN_BLINK]")),
                     ("carrot_serv:pause_400m", lambda t: replace_once(t, CARROT_SERV_PAUSE_OLD, CARROT_SERV_PAUSE_NEW, "[IONIQ5N_V4_PAUSE_400M]")),
                     ("carrot_serv:can_atc_bridge", lambda t: insert_before(t, CARROT_SERV_ANCHOR, CARROT_SERV_BRIDGE, "IONIQ5N_CAN_ATC_NOO_PATCH")),
+                    ("carrot_serv:no_seg_limit", lambda t: replace_once(t, CARROT_SERV_SEG_LIMIT_OLD, CARROT_SERV_SEG_LIMIT_NEW, "[IONIQ5N_V81_NO_SEG_LIMIT]")),
                     ("carrot_serv:curve_unwind", lambda t: replace_once(t, CARROT_SERV_SPEED_SOURCES_OLD, CARROT_SERV_SPEED_SOURCES_NEW, "[IONIQ5N_V60_CURVE_AND_UNWIND]")),
+                    ("carrot_serv:next_curve", lambda t: replace_once(t, CARROT_SERV_NEXT_CURVE_OLD, CARROT_SERV_NEXT_CURVE_NEW, "[IONIQ5N_V81_NEXT_CURVE]")),
                 ],
             ),
             (
@@ -4354,9 +4393,12 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("desire:turn_hold_yaw", lambda t: replace_once(t, DH_TURN_HOLD_OLD, DH_TURN_HOLD_NEW, "[IONIQ5N_V802_TURN_HOLD_STURN]")),
                     ("desire:pre_signal_1.0s", lambda t: replace_once(t, DH_TBT_ADMIT_OLD, DH_TBT_ADMIT_NEW, "[IONIQ5N_V72_PRE_SIGNAL]")),
                     ("desire:left_auto_lc", lambda t: replace_once(t, DH_MANUAL_LEFT_OLD, DH_MANUAL_LEFT_NEW, "[IONIQ5N_V74_LEFT_AUTO]")),
-                    ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V802_SAFE_GATE]")),
-                    ("desire:manual_turn_promo", lambda t: replace_once(t, DH_MANUAL_TURN_PROMO_OLD, DH_MANUAL_TURN_PROMO_NEW, "[IONIQ5N_V74_MANUAL_TURN_PROMO]")),
-                    ("desire:seal_bypass", lambda t: replace_once(t, DH_SEAL_BYPASS_OLD, DH_SEAL_BYPASS_NEW, "[IONIQ5N_V75_NO_BYPASS]")),
+                    ("desire:safe_gate_lr", lambda t: replace_once(t, DH_DASHED_CLEAR_OLD, DH_DASHED_CLEAR_NEW, "[IONIQ5N_V81_SAFE_GATE]")),
+                    ("desire:pending_from_off", lambda t: replace_once(t, DH_PENDING_TURN_OLD, DH_PENDING_TURN_NEW, "[IONIQ5N_V81_PENDING_FROM_OFF]")),
+                    ("desire:manual_turn_promo", lambda t: replace_once(t, DH_MANUAL_TURN_PROMO_OLD, DH_MANUAL_TURN_PROMO_NEW, "[IONIQ5N_V81_MANUAL_TURN_PROMO]")),
+                    ("desire:signalled_repeat", lambda t: replace_once(t, DH_SIGNALLED_REPEAT_OLD, DH_SIGNALLED_REPEAT_NEW, "[IONIQ5N_V81_SIGNALLED_REPEAT]")),
+                    ("desire:repeat_time", lambda t: replace_once(t, DH_REPEAT_TIME_OLD, DH_REPEAT_TIME_NEW, "[IONIQ5N_V81_REPEAT_TIME]")),
+                    ("desire:seal_bypass", lambda t: replace_once(t, DH_SEAL_BYPASS_OLD, DH_SEAL_BYPASS_NEW, "[IONIQ5N_V81_NO_BYPASS]")),
                     ("desire:turn_pulse", lambda t: replace_once(t, DH_TURN_PULSE_OLD, DH_TURN_PULSE_NEW, "[IONIQ5N_V74_TURN_PULSE]")),
                 ],
             ),
@@ -4370,6 +4412,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("blink_src:imp", lambda t: replace_once(t, BS_IMPORT_OLD, BS_IMPORT_NEW, "[IONIQ5N_V4_BS_IMP]")),
                     ("blink_src:init", lambda t: replace_once(t, BS_INIT_OLD, BS_INIT_NEW, "[IONIQ5N_V4_BS_INIT]")),
                     ("blink_src:update", lambda t: replace_once(t, BS_UPDATE_OLD, BS_UPDATE_NEW, "[IONIQ5N_V60_BS_UPD]")),
+                    ("blink_src:overtake_acc", lambda t: replace_once(t, BS_OVERTAKE_ACC_OLD, BS_OVERTAKE_ACC_NEW, "[IONIQ5N_V81_OVERTAKE_ACC]")),
                     ("blink_src:lease_lr", lambda t: replace_once(t, BS_LEASE_OLD, BS_LEASE_NEW, "[IONIQ5N_V4_LEASE_LR]")),
                     ("blink_src:disp_lr", lambda t: replace_once(t, BS_DISPLAY_OLD, BS_DISPLAY_NEW, "[IONIQ5N_V50_BS_DISP]")),
                 ],
@@ -4397,9 +4440,8 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 repo / "openpilot/selfdrive/controls/controlsd.py",
                 [
                     ("controlsd:high_speed_sr", lambda t: replace_once(t, CONTROLSD_SR_OLD, CONTROLSD_SR_NEW, "[IONIQ5N_V47_CONTROLSD_SR]")),
-                    ("controlsd:scurve_init", lambda t: insert_after(t, CONTROLSD_SCURVE_INIT_ANCHOR, CONTROLSD_SCURVE_INIT_ADD, "[IONIQ5N_V77_SCURVE_INIT]")),
-                    ("controlsd:scurve_fn", lambda t: replace_once(t, CONTROLSD_SCURVE_FN_OLD, CONTROLSD_SCURVE_FN_NEW, "[IONIQ5N_V79_SCURVE_FN]")),
-                    ("controlsd:scurve_use", lambda t: replace_once(t, CONTROLSD_SCURVE_USE_OLD, CONTROLSD_SCURVE_USE_NEW, "[IONIQ5N_V793_SCURVE_USE]")),
+                    ("controlsd:lat_inputs", lambda t: replace_once(t, CONTROLSD_LAT_INPUTS_OLD, CONTROLSD_LAT_INPUTS_NEW, "[IONIQ5N_V81_LAT_INPUTS]")),
+                    ("controlsd:curv_hold", lambda t: replace_once(t, CONTROLSD_CURV_HOLD_OLD, CONTROLSD_CURV_HOLD_NEW, "[IONIQ5N_V81_CURV_HOLD]")),
                 ],
             ),
             (
@@ -4421,7 +4463,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("mici_hud:anim_target", lambda t: replace_once(t, MHUD_ANIM_OLD, MHUD_ANIM_NEW, "[IONIQ5N_V42_CLEAN_ANIM]")),
                     ("mici_hud:wheel_reserve", lambda t: replace_once(t, MHUD_WHEEL_RESERVE_OLD, MHUD_WHEEL_RESERVE_NEW, "[IONIQ5N_V42_WHEEL_RESERVE]")),
                     ("mici_hud:side_info_clean", lambda t: replace_once(t, MHUD_SIDE_INFO_OLD, MHUD_SIDE_INFO_NEW, "[IONIQ5N_V42_CLEAN_WHEEL_SIDE]")),
-                    ("mici_hud:set_speed_clean", lambda t: replace_once(t, MHUD_SET_SPEED_OLD, MHUD_SET_SPEED_NEW, "[IONIQ5N_V42_CLEAN_SET_SPEED]")),
+                    ("mici_hud:set_speed_clean", lambda t: replace_once(t, MHUD_SET_SPEED_OLD, MHUD_SET_SPEED_NEW, "[IONIQ5N_V81_CLEAN_SET_SPEED]")),
                     ("mici_hud:ind_rect_clean", lambda t: replace_once(t, MHUD_IND_RECT_OLD, MHUD_IND_RECT_NEW, "[IONIQ5N_V50_MICI_IND_RECT]")),
                 ],
             ),
@@ -4440,6 +4482,15 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
         if not fpath.exists():
             print(f"ERROR: Missing target file: {fpath}")
             return 2
+
+    if not ui_only:
+        # Blocks of another patch version are not replaced by the new ones and would keep running next to them.
+        known = set(re.findall(r"\[IONIQ5N_\w+\]", Path(__file__).read_text(encoding="utf-8")))
+        for fpath, _ in plan:
+            foreign = set(re.findall(r"\[IONIQ5N_\w+\]", fpath.read_text(encoding="utf-8"))) - known
+            if foreign:
+                print(f"ERROR: {fpath} contains another patch version {sorted(foreign)}. Run --revert first.")
+                return 1
 
     backups = {}
     any_applied = False

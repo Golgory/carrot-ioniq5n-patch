@@ -1,15 +1,15 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-20 12:04 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.20-ioniq5n-v8.0.2"` (`apply_patch.py`, SHA-256 `c81279f8dde986c552c97b37d5c97e00122ec5ff43968e03c23f2cf94a5a62ee`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 최신 `carrot-wip` **`30e69c658c`** + **AGNOS `20.8-carrot-bt1`** 적용)
-- **기반 오픈파일럿 브랜치 복귀**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`30e69c658c`, `34265956` +25커밋, AGNOS `20.8-carrot-bt1` 업그레이드 완료, `v8.0.2` 무충돌 94/94 통과)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 고속 부팅** + **`v7.9.3` 저속 핑퐁·커브 지연 해소** + **`v8.0` `car.capnp @149..@152` & 중복 패치 제거(`PATCH_EXP 24→23`)** + **`v8.0.1` NOO 램프 상한 & S-커브 8.33 m/s 동기화** + **`v8.0.2` LC1→2 램프 상한·슬립레인 래치·S턴 락아웃 해소**
-- **최종 감사 판정**: **`v8.0.2` (`0C/0M/0m/1I`, 286/286 테스트 + 7/7 적대적 프로브) Gemini 4 Carbon (`high`) 1차 `CONFIRM`** + **4-에이전트 Carbon (`high`) 420세그먼트(5.63 GB) 5대 영역 전수 로그 감사 `0 FAIL`** 완료.
+- **최종 갱신일**: 2026-12-24 KST
+- **현재 배포 버전**: `PATCH_VERSION = "2026.12.23-ioniq5n-v8.1"` (`apply_patch.py`, SHA-256 `74f5502dc35112475b9db54c191a394ad0e4e2bb64d3b1e76dea0a3aca9168ec`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `carrot-wip` **`a0672fb0`** + **AGNOS `20.8-carrot-bt1`**)
+- **기반 이력 (`v8.0.2`까지)**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`30e69c658c`, `34265956` +25커밋, AGNOS `20.8-carrot-bt1` 업그레이드 완료, `v8.0.2` 무충돌 94/94 통과)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 고속 부팅** + **`v7.9.3` 저속 핑퐁·커브 지연 해소** + **`v8.0` `car.capnp @149..@152` & 중복 패치 제거(`PATCH_EXP 24→23`)** + **`v8.0.1` NOO 램프 상한 & S-커브 8.33 m/s 동기화** + **`v8.0.2` LC1→2 램프 상한·슬립레인 래치·S턴 락아웃 해소**
+- **최종 감사 판정**: `v8.1` **Gemini 4 Carbon (`high`) CONFIRM (0 Critical / 0 Major / 1 Minor / 2 Info)** — 경미 1건: 옆 차로가 막혀 보류된 자동 회전이 30 km/h 아래로 떨어지면 교차로 지점을 지난 뒤에도 시작될 수 있음(`v8.0.2`와 동일, 유지).
 - **사용자 운영 선호**:
   - **멀티에이전트 구동 필수**: 향후 분석·리베이스·검증·구현 작업은 항상 **멀티에이전트(병렬 서브에이전트 / Orca 워커)**로 수행한다.
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
   - N16 v8 모델: 외장 장치(Jetson/eGPU) 전용이므로 패스 확정.
   - 업스트림 `carrot-wip`에 정식 반영된 CAN 기능·설정은 커스텀 패치에서 제거하고 순정 당근파일럿 설정으로 대체하는 최소화 원칙 적용 (`v7.0`~`v8.0`).
-  - 개인 패치 설정은 모두 전용 탭 **`"패치(실험)"` (`PATCH_EXP`, 23개)**에만 통합 배치.
+  - 개인 패치 설정은 모두 전용 탭 **`"패치(실험)"` (`PATCH_EXP`, 22개)**에만 통합 배치.
   - **네트워크 자동 탐색 규칙**: 업데이트/점검 시 콤마 4 IP가 불분명하거나 응답이 없으면 **로컬 PC의 내부 IP 대역(`/24`, `ipconfig` 기준)에서 `:7000` / `:6999` 포트를 자동 스캔**해 콤마 4를 찾아 적용한다(사용자 재문의 최소화).
   - 2026-12-08 기준 아이오닉 5 N 전용 하드웨어·기능 스위치 35개 유지 + 튜닝값 68개 기본값 초기화 완료; 업스트림 `NaviTurn` 채택에 따라 **`VehicleNaviRouteDrive=1`**, **`VehicleNaviAtcSeparateSettings=0`** 유지(`AtcPreLaneChange`/`VehicleNaviAtcPreLaneChange`는 업스트림 `d5727364`에서 완전 퇴역).
 
@@ -20,16 +20,26 @@
 | 항목 | 상세 정보 |
 | :--- | :--- |
 | **차량** | 2024 현대 아이오닉 5 N (`HYUNDAI_IONIQ_5_N`, ccNC CAN-FD, HDA II, `hyundai_m` 하네스) |
-| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`172.30.1.81:7000`** (홈 Wi-Fi, 이전 `172.30.1.44` / `192.168.1.208`, 복구 포트 `:6999`), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
-| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`30e69c658c`** (AGNOS `20.8-carrot-bt1`, Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
+| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.45.220:7000`** (2026-12-23, 이전 `172.30.1.81` / `172.30.1.44` / `192.168.1.208`, 복구 포트 `:6999`), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
+| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`a0672fb0`** (AGNOS `20.8-carrot-bt1`, Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
-| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v8.0.1`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
-| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**27개** 파일 수정 + `web/js/patch_pull.js`, **`94 ops`**, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
+| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v8.1`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
+| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**27개** 파일 수정 + `web/js/patch_pull.js`, **`99 ops`**, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
 | **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v8.0.2`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v8.1`)
+
+### `v8.1` (2026-12-24 — `carrot-wip` `a0672fb0`(+115커밋) 리베이스 + 흔들림·커브 원인 분석 + 병렬 감사 지적 수정)
+- **흔들림 원인 (749세그먼트 분석)**: tanh 마찰항은 주원인이 아님(모의 영향 0~3%). 가장 큰 원인은 목표 곡률 자체의 움직임이고, 토크 루프가 이전보다 강하게 조여진 점(`LateralTorqueAccelFactor=3200`, `LateralTorqueFriction=50`, `LatMpcJerkCost=2`)이 두 번째. 증가분의 약 절반은 원인 미확정(도로 차이 포함).
+- **조향 코드**: S-커브 필터와 `PatchCanSmoothSteerCurve` 제거(`PATCH_EXP 23→22`). NaN/무한대 목표는 0.5초 유지 후 횡제어 해제. tanh 마찰(`PatchCanTanhFrictionScale=25`)은 유지. `SteerRatioHighSpeedRate`는 100 유지(100 초과 시 이 차는 고속에서 더 안쪽으로 조향).
+- **차선변경·회전**: 새 방향지시등 없이는 두 번째 자동 차선변경 금지, 변경이 끝날 때까지 방향지시등 유지, 변경 중 반대 조향은 해당 분기 최종 거부, 보류된 자동 회전은 교차로 지점 이후 시작 금지, 급회전 전환은 운전자 조향 필요, 자동 추월은 크루즈 작동 중에만.
+- **속도**: `0x4B9` 지도 구간 제한속도 사용 중단. 실차 `000004b2` 3310초에서 60 구간 설정속도가 65→100으로 뛴 원인.
+- **실차 파라미터 변경 (2026-12-24, 사용자 승인)**: `LateralTorqueAccelFactor 3200→3750`(12/18 확정값과 동일), `LateralTorqueFriction 50→30`(실측 마찰 25~27에 맞춤), `LatMpcJerkCost 2→4`(업스트림 기본값). 모의 예상: 토크 1~3 Hz ×0.63, 핸들 각도 ×0.76~0.81, 차로 중앙에서 약 1.6 cm(최대 약 5 cm) 더 벗어날 수 있음. **실주행 확인 전**. 되돌리기: `3200 / 50 / 2`.
+- **다음 주행 판정 기준 (핸즈오프, 40 km/h 초과, 8초 이상 구간)**: 토크 1~3 Hz 표준편차 기준 0.0141 → 0.0105 이하 합격, 0.0125 이상 불합격. 핸들 각도 0.8~2 Hz 기준 0.128° → 0.105° 이하 합격.
+- **알아둘 동작 차이**: 연속 두 차로 이동 시 두 번째 변경은 약 14~18초 뒤. 변경 중 반대로 조향해 분기를 거부하면, 300 m 안에 바로 이어지는 같은 방향 분기도 자동 변경하지 않음(운전자가 직접 이동). 30 km/h 이상 자동 회전은 회전 방향 옆·뒤·앞이 막혀 있으면 대기.
+- **배포**: `deploy.sh`/`rollback.sh`(콤마 `/data/carrot_deploy`)로 설치. `/data/params/d`는 심볼릭 링크이므로 백업은 `cp -aL`. 순정 상태로 한 번이라도 부팅하면 `PatchCan*` 설정값이 삭제됨. 콤마에서 빌드 두 개를 동시에 돌리지 말 것(12/23 커널 패닉 발생).
 
 ### `v8.0.2` (2026-12-20 — 4-에이전트 Carbon `high` 420세그먼트 로그 감사 보강 4건 + 실차 MDPS 토크 물리 한계 규명 & 커브 감속 튜닝)
 - **코드 보강 4건 (`carrot_serv.py`, `desire_helper.py` — 전수 리플레이 무회귀 검증)**:
