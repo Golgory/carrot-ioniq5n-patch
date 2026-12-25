@@ -2,6 +2,17 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN Highway NOO, 5-Gate Safe Auto-LC & UX Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v8.4 Upgrades (same upstream commit a0672fb0; display only, no driving code is changed):
+  - THE WHOLE DISPLAY (augmented_road_view.py, confidence_ball.py): with the clean HUD the camera picture reaches the right edge.
+    The black column (60 of 536 units) is gone; the ball keeps its place, size and colours and lies behind the texts.
+    With PatchCanCleanMiciHud off, or with an OBD dongle (its rows need the column), the road view is the one of v8.3.
+  - VALUES ON THE COMMA SCREEN (new file ui/mici/patch_display.py, hooks in hud_renderer.py):
+      * Tiles between the speed card and the right edge of the road view show up to five values: position in the lane, recommended PathOffset, steering torque,
+        time gap to the car ahead (real / wanted) and the state of the next fork ("취소됨" after a driver cancel).
+      * Every value has its own switch (PatchCanHudLane, PatchCanHudOffset, PatchCanHudTorque, PatchCanHudGap, PatchCanHudFork,
+        default ON). All of them are on one page of their own in the Carrot web: settings > 패치(실험) > 화면 표시 항목.
+      * The tiles belong to the clean HUD (PatchCanCleanMiciHud) and make room for alerts.
+
 v8.3 Upgrades (same upstream commit a0672fb0; 12/25 drive logs: curves):
   - CURVE CENTRE (lateral_planner.py, new setting PatchCanCurveCenter, default ON):
       * The lane planner has to know how far the camera swings outwards while the car turns (metres per rad/s of yaw rate).
@@ -374,7 +385,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.25-ioniq5n-v8.3"
+PATCH_VERSION = "2026.12.25-ioniq5n-v8.4"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -414,8 +425,14 @@ PATCHED_REL_FILES = [
     "openpilot/selfdrive/modeld/cheddar_model.py",
     "openpilot/selfdrive/ui/mici/onroad/hud_renderer.py",
     "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",
+    "openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py",
+    "openpilot/selfdrive/ui/mici/onroad/confidence_ball.py",
     "launch_chffrplus.sh",
 ]
+
+# Files that upstream does not have. --revert deletes them.
+PATCH_PULL_REL = "openpilot/selfdrive/carrot/web/js/patch_pull.js"
+PATCH_DISPLAY_REL = "openpilot/selfdrive/ui/mici/patch_display.py"
 
 # ---------------------------------------------------------------------------
 # 1. DBC addition: 0x4DC (1244) — 0x4C1 dropped in v7.5 (0 consumers across 245 km)
@@ -443,7 +460,7 @@ CAPNP_FIELDS = (
 )
 
 # ---------------------------------------------------------------------------
-# 3. params_keys.h additions (25: 24 personal settings and the data of the lane-centre hint)
+# 3. params_keys.h additions (30: 29 personal settings and the data of the lane-centre hint)
 # ---------------------------------------------------------------------------
 PARAMS_KEYS_ANCHOR = '    {"VehicleNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},'
 PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
@@ -470,7 +487,12 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanCleanMiciHud", {PERSISTENT, BOOL, "1"}},
     {"PatchCanCenterHint", {PERSISTENT, STRING, "0"}},
     {"PatchCanCenterData", {PERSISTENT, JSON}},
-    {"PatchCanCurveCenter", {PERSISTENT, BOOL, "1"}},"""
+    {"PatchCanCurveCenter", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanHudLane", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanHudOffset", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanHudTorque", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanHudGap", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanHudFork", {PERSISTENT, BOOL, "1"}},"""
 
 # ---------------------------------------------------------------------------
 # 4. carrot_settings.json: Dedicated "패치(실험)" (PATCH_EXP) tab for ALL 24 personal controls
@@ -587,6 +609,27 @@ PATCH_MENU_CATEGORY = {
                     "zh": "弯道居中修正",
                     "params": ["PatchCanCurveCenter"],
                 },
+            ],
+        },
+        {
+            "id": "PATCH_CAN_DISPLAY",
+            "ko": "화면 표시 항목",
+            "en": "Values on the Screen",
+            "zh": "画面显示项目",
+            "groups": [
+                {
+                    "id": "PATCH_CAN_DISPLAY_VALUES",
+                    "ko": "주행 화면에 표시할 값",
+                    "en": "Values on the road screen",
+                    "zh": "行驶画面显示的数值",
+                    "params": [
+                        "PatchCanHudLane",
+                        "PatchCanHudOffset",
+                        "PatchCanHudTorque",
+                        "PatchCanHudGap",
+                        "PatchCanHudFork",
+                    ],
+                }
             ],
         },
     ],
@@ -875,6 +918,62 @@ PATCH_SETTING_PARAMS = [
         "cdescr": "车道模式下过弯时减少车辆偏向车道内侧。\nON：使用行驶记录中测得的数值（默认）。\nOFF：与 v8.2 的转向完全相同。\n更改后1秒内生效。直道和不使用车道线的路段不受影响。",
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
         "related": ["PathOffset"],
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanHudLane",
+        "title": "차로 중앙 위치",
+        "descr": "차가 차로 한가운데에서 벗어난 거리입니다 (예: 좌 4cm, 우 3cm)\n양쪽 차선이 뚜렷할 때만 나오고, 차선변경 중에는 -- 로 표시됩니다\n다섯 값은 주행 화면의 속도 표시 오른쪽에 나오고, 바꾸면 2초 안에 적용됩니다\n'콤마 4 화면 물결 무늬 제거 및 숫자·차선 정돈'이 켜져 있어야 하며 조향과 속도에는 영향이 없습니다",
+        "etitle": "Position in the Lane",
+        "edescr": "Distance from the middle of the lane (좌 = left, 우 = right).\nNeeds two clear lane lines; -- during a lane change.\nAll five values appear right of the speed on the road screen while the clean HUD (PatchCanCleanMiciHud) is ON. Changes apply within 2 seconds. No effect on driving.",
+        "ctitle": "车道内位置",
+        "cdescr": "车辆偏离车道中央的距离（좌=左，우=右）。\n需要两侧车道线清晰；变道时显示 --。\n五个数值均显示于行驶画面车速右侧，需开启简洁HUD（PatchCanCleanMiciHud）。更改后2秒内生效，不影响驾驶。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+        "related": ["PatchCanCleanMiciHud"],
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanHudOffset",
+        "title": "차로 중앙 보정 추천값",
+        "descr": "PathOffset(차로 중앙 보정)에 넣을 값을 보여줍니다 (예: +2cm)\n레인모드 직선 주행 10분이 모일 때까지는 '4/10분'처럼 잰 시간이 나옵니다\n값은 자동으로 적용되지 않습니다",
+        "etitle": "Recommended PathOffset",
+        "edescr": "The value to enter for PathOffset, e.g. +2cm.\nShows the measured time (4/10분) until 10 minutes of straight driving in lane mode are measured. It is never applied automatically.",
+        "ctitle": "建议的居中修正值",
+        "cdescr": "建议填入 PathOffset 的数值（例如 +2cm）。\n在车道模式直道行驶累计10分钟之前显示测量进度。不会自动应用。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanHudTorque",
+        "title": "조향 토크",
+        "descr": "허용된 최대 조향 토크 중 지금 쓰는 비율입니다\n75%부터 주황색, 98%부터 빨간색입니다\n빨간색이면 핸들을 더 돌릴 힘이 없으니 직접 조향하세요",
+        "etitle": "Steering Torque",
+        "edescr": "Share of the largest allowed steering torque in use.\nOrange from 75 %, red from 98 %. Red means the car has no steering force left: steer yourself.",
+        "ctitle": "转向扭矩",
+        "cdescr": "当前使用的转向扭矩占允许最大值的比例。\n75%起橙色，98%起红色。红色表示已无更多转向力，请亲自转向。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanHudGap",
+        "title": "앞차 간격",
+        "descr": "앞차와의 시간 간격입니다 (실제/목표, 예: 1.5/1.4초)\n목표에는 정지 거리가 들어 있어 TFollowGap 설정값보다 크게 나옵니다\n시속 11km보다 느리면 거리(m)로 표시합니다",
+        "etitle": "Gap to the Car Ahead",
+        "edescr": "Time gap to the car ahead, real/wanted, e.g. 1.5/1.4초 (seconds).\nThe wanted gap contains the standstill distance, so it is larger than TFollowGap. Below 11 km/h the distance in metres is shown.",
+        "ctitle": "与前车的间距",
+        "cdescr": "与前车的时间间距（实际/目标，例如 1.5/1.4초 即秒）。\n目标值包含停车距离，因此大于 TFollowGap 设置。低于11km/h时显示距离（米）。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanHudFork",
+        "title": "분기 상태",
+        "descr": "다음 분기의 방향과 남은 거리입니다 (예: 우 650m)\n분기 400m 안에서 핸들을 반대로 돌려 취소하면 '취소됨'으로 바뀝니다 (그보다 먼저 취소한 것은 표시되지 않음)\n분기가 없으면 '없음'입니다",
+        "etitle": "Fork Status",
+        "edescr": "Side and distance of the next fork (좌 = left, 우 = right).\nTurns to 취소됨 (cancelled) when the driver steers against it within the last 400 m; an earlier cancellation is not shown. 없음 = no fork.",
+        "ctitle": "岔路状态",
+        "cdescr": "下一个岔路的方向和距离（좌=左，우=右）。\n在岔路前400米内反向转动方向盘取消后显示 취소됨（已取消），更早的取消不会显示。없음=无岔路。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
     },
 ]
 
@@ -3890,6 +3989,381 @@ MHUD_IND_RECT_NEW = """    from openpilot.common.indicator_display import draw a
       draw_indicator(rect.x + (rect.width-badge_width)/2, rect.y+rect.height*.16,
                      badge_width, self._font_display, 26 if rect.width > 1200 else 19)"""
 
+MHUD_VALUES_IMPORT_ADD = '''try:  # [IONIQ5N_V84_VALUES_IMPORT]
+  from openpilot.selfdrive.ui.mici.patch_display import ValuePanel
+except Exception:
+  ValuePanel = None'''
+MHUD_VALUES_IMPORT_ANCHOR = "from openpilot.selfdrive.ui.mici.onroad import blend_colors"
+MHUD_VALUES_INIT_ANCHOR = "    self._patch_params = Params()"
+MHUD_VALUES_INIT_ADD = "    self._patch_values = ValuePanel() if ValuePanel is not None else None  # [IONIQ5N_V84_VALUES_INIT]"
+MHUD_WHOLE_OLD = '''  def set_wheel_critical_icon(self, critical: bool):
+'''
+MHUD_WHOLE_NEW = '''  @property
+  def whole_display(self) -> bool:  # [IONIQ5N_V84_WHOLE_DISPLAY] only the OBD rows still need the black column at the right
+    return self._patch_clean_mici_hud and not ui_state.obd_ble_dongle
+
+  def set_wheel_critical_icon(self, critical: bool):
+'''
+MHUD_VALUES_DRAW_OLD = '''      draw_text_ui_style(junction_badge, card_x + card_w + 8, strip_y + 3, 17, navi_lavender,
+                         font=self._font_display, border_width=1.0, shadow_offset=1.5, align="left_top", y_offset=0.0)
+'''
+MHUD_VALUES_DRAW_NEW = '''      draw_text_ui_style(junction_badge, card_x + card_w + 8, strip_y + 3, 17, navi_lavender,
+                         font=self._font_display, border_width=1.0, shadow_offset=1.5, align="left_top", y_offset=0.0)
+    if self._patch_values is not None and self._can_draw_top_icons and rect.width <= 600:  # [IONIQ5N_V84_VALUES_DRAW]
+      self._patch_values.draw(rect, self._font_display, bool(junction_badge))
+'''
+
+# mici/onroad/augmented_road_view.py and confidence_ball.py: the road view uses the whole display
+MROAD_RECT_OLD = '''      self.rect.width - SIDE_PANEL_WIDTH,
+      self.rect.height,
+    )
+'''
+MROAD_RECT_NEW = '''      self.rect.width - (0 if full else SIDE_PANEL_WIDTH),
+      self.rect.height,
+    )
+'''
+MROAD_FULL_OLD = '''    # Create inner content area with border padding
+'''
+MROAD_FULL_NEW = '''    full = self._hud_renderer.whole_display is True  # [IONIQ5N_V84_FULL_WIDTH] no black column at the right
+
+    # Create inner content area with border padding
+'''
+MROAD_FADE_OLD = '''      rl.draw_texture_ex(self._fade_texture, rl.Vector2(self._content_rect.x, self._content_rect.y), 0.0, 1.0, rl.WHITE)
+'''
+MROAD_FADE_NEW = '''      if full:  # [IONIQ5N_V84_FULL_FADE]
+        rl.draw_texture_pro(self._fade_texture, rl.Rectangle(0, 0, self._fade_texture.width, self._fade_texture.height),
+                            self._content_rect, rl.Vector2(0, 0), 0.0, rl.WHITE)
+      else:
+        rl.draw_texture_ex(self._fade_texture, rl.Vector2(self._content_rect.x, self._content_rect.y), 0.0, 1.0, rl.WHITE)
+'''
+MROAD_HUD_OLD = '''    self._hud_renderer.render(self._content_rect)
+    self._vision_renderer.render(self._content_rect)
+'''
+MROAD_HUD_NEW = '''    hud_rect = vision_rect = self._content_rect
+    if full:  # [IONIQ5N_V84_FULL_HUD]
+      self._draw_behind_texts()
+      hud_rect = rl.Rectangle(self.rect.x, self.rect.y, self.rect.width - 38, self.rect.height)  # the upper right pills end left of the ball
+      if ui_state.share_data:
+        vision_rect = hud_rect
+    self._hud_renderer.render(hud_rect)
+    self._vision_renderer.render(vision_rect)
+'''
+MROAD_BEHIND_OLD = '''  def close(self):
+    self._model_renderer._overlay.close()
+'''
+MROAD_BEHIND_NEW = '''  def _draw_behind_texts(self):
+    # [IONIQ5N_V84_FULL_BEHIND] whole display: the ball lies behind all texts and warnings
+    if not self._traffic_light.is_visible():
+      self._confidence_ball.render(self.rect)
+    sm = ui_state.sm
+    if sm.alive['carState'] and sm['carState'].rightBlindspot and not ui_state.share_data:  # dark ground: the yellow warning must not vanish in the ball
+      rl.draw_rectangle_rounded(rl.Rectangle(self.rect.x + self.rect.width - 50, self.rect.y + 74, 48, 64), 0.25, 6, rl.Color(0, 0, 0, 170))
+
+  def close(self):
+    self._model_renderer._overlay.close()
+'''
+MROAD_FACE_OLD = '''    self._driver_state_renderer.draw_onroad(self.rect, alert_to_render is not None)
+'''
+MROAD_FACE_NEW = '''    # [IONIQ5N_V84_FULL_FACE] whole display: further to the lower right corner
+    face_rect = rl.Rectangle(self.rect.x + 60, self.rect.y + 9, self.rect.width, self.rect.height) if full else self.rect
+    self._driver_state_renderer.draw_onroad(face_rect, alert_to_render is not None)
+'''
+MROAD_BALL_OLD = '''    if not self._traffic_light.is_visible():
+      self._confidence_ball.render(self.rect)
+
+    self._bookmark_icon'''
+MROAD_BALL_NEW = '''    if not full and not self._traffic_light.is_visible():  # [IONIQ5N_V84_FULL_BALL]
+      self._confidence_ball.render(self.rect)
+
+    self._bookmark_icon'''
+MBALL_OLD = '''import math
+import pyray as rl
+from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
+from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
+from openpilot.system.ui.widgets import Widget
+from openpilot.system.ui.lib.application import gui_app
+from openpilot.common.filter_simple import FirstOrderFilter
+
+
+def draw_circle_gradient(center_x: float, center_y: float, radius: int,
+                         top: rl.Color, bottom: rl.Color) -> None:
+  # Draw a square with the gradient
+  rl.draw_rectangle_gradient_v(int(center_x - radius), int(center_y - radius),
+                               radius * 2, radius * 2,
+                               top, bottom)
+
+  # Paint over square with a ring
+  outer_radius = math.ceil(radius * math.sqrt(2)) + 1
+  rl.draw_ring(rl.Vector2(int(center_x), int(center_y)), radius, outer_radius,
+               0.0, 360.0,
+               20, rl.BLACK)
+
+
+'''
+MBALL_NEW = '''import pyray as rl
+from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
+from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
+from openpilot.system.ui.widgets import Widget
+from openpilot.system.ui.lib.application import gui_app
+from openpilot.common.filter_simple import FirstOrderFilter
+
+
+_circles: dict[tuple, rl.Texture] = {}  # one picture for each colour
+
+
+def draw_circle_gradient(center_x: float, center_y: float, radius: int,
+                         top: rl.Color, bottom: rl.Color) -> None:
+  # [IONIQ5N_V84_ROUND_BALL] A round picture instead of a square with a black ring: the road lies behind it now.
+  key = (radius, top.r, top.g, top.b, bottom.r, bottom.g, bottom.b)
+  if key not in _circles:
+    size = 4 * radius
+    image = rl.gen_image_gradient_linear(size, size, 0, rl.Color(*key[1:4], 255), rl.Color(*key[4:], 255))
+    mask = rl.gen_image_color(size, size, rl.BLACK)
+    rl.image_draw_circle(mask, size // 2, size // 2, size // 2 - 1, rl.WHITE)
+    rl.image_alpha_mask(image, mask)
+    _circles[key] = rl.load_texture_from_image(image)
+    rl.set_texture_filter(_circles[key], rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+    rl.unload_image(mask)
+    rl.unload_image(image)
+  texture = _circles[key]
+  rl.draw_texture_pro(texture, rl.Rectangle(0, 0, texture.width, texture.height),
+                      rl.Rectangle(int(center_x) - radius, int(center_y) - radius, 2 * radius, 2 * radius),
+                      rl.Vector2(0, 0), 0.0, rl.Color(255, 255, 255, top.a))
+
+
+'''
+
+# The whole new file mici/patch_display.py
+PATCH_DISPLAY_PY = '''"""[IONIQ5N_V84_DISPLAY] Values of the Ioniq 5 N patch on the road view of the comma.
+
+Display only: no driving code reads anything from here. Every value has its own switch, all of them on one page of the
+Carrot web: settings > 패치(실험) > 화면 표시 항목.
+"""
+import math
+import time
+
+import pyray as rl
+
+from openpilot.cereal import log
+from openpilot.common.params import Params
+from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.lib.application import font_fallback
+from openpilot.system.ui.lib.text_draw import draw_text_ui_style
+from openpilot.system.ui.lib.text_measure import measure_text_cached
+
+LANE, OFFSET, TORQUE, GAP, FORK = "PatchCanHudLane", "PatchCanHudOffset", "PatchCanHudTorque", "PatchCanHudGap", "PatchCanHudFork"
+ITEMS = (  # switch, name on the screen, share of the width in a line with other values
+  (LANE, "차로", 98),
+  (OFFSET, "보정", 86),
+  (TORQUE, "토크", 78),
+  (GAP, "간격", 104),
+  (FORK, "분기", 92),
+)
+
+# Free part of the screen: right of the speed card, below the car ahead, up to the right edge. The driver's face is at the lower right.
+LEFT, SPACE = 202, 3
+FULL_EDGES = (532, 452, 170)  # right edge, left edge and top of the face when the road view uses the whole display
+EDGES = (472, 392, 161)  # the same with the black column at the right
+LINES = {1: (1,), 2: (2,), 3: (1, 2), 4: (2, 2), 5: (3, 2)}  # number of values -> values in each line
+
+NORMAL = rl.Color(255, 255, 255, 240)
+DIM = rl.Color(170, 180, 192, 220)
+AMBER = rl.Color(255, 180, 40, 250)
+RED = rl.Color(255, 80, 70, 255)
+NONE = ("--", DIM)
+
+
+def _message(sm, name):
+  return sm[name] if sm.alive[name] else None
+
+
+def lane_offset_cm(sm):
+  """How far the car is from the middle between both lane lines, + = right. None without two clear lines or in a lane change."""
+  model = _message(sm, "modelV2")
+  if model is None or model.meta.laneChangeState != log.LaneChangeState.off:
+    return None
+  probs, lines = model.laneLineProbs, model.laneLines
+  if len(probs) < 4 or len(lines) < 4 or not (probs[1] > 0.7 and probs[2] > 0.7):
+    return None
+  offset = -50.0 * (lines[1].y[0] + lines[2].y[0])
+  return offset if math.isfinite(offset) else None
+
+
+def torque_percent(sm):
+  """Share of the largest steering torque the car is allowed to ask for. None while the car does not steer."""
+  control, output = _message(sm, "carControl"), _message(sm, "carOutput")
+  if control is None or output is None or not control.latActive:
+    return None
+  torque = output.actuatorsOutput.torque
+  return 100.0 * abs(torque) if math.isfinite(torque) else None
+
+
+def lane_text(cm):
+  if cm is None:
+    return NONE
+  value = round(cm)
+  side = "우 " if value > 0 else "좌 " if value < 0 else ""
+  return f"{side}{abs(value)}cm", AMBER if abs(value) >= 30 else NORMAL
+
+
+def offset_text(hint):
+  """The text the lane planner writes: "0" (nothing yet), "4/10 min" (measuring) or "+2 cm (12 min)"."""
+  if " cm" in hint:
+    return hint.split(" cm")[0] + "cm", NORMAL
+  if "/" in hint:
+    return hint.split(" ")[0] + "분", DIM
+  return "측정 전", DIM
+
+
+def torque_text(percent):
+  if percent is None:
+    return NONE
+  value = round(percent)
+  return f"{value}%", RED if value >= 98 else AMBER if value >= 75 else NORMAL
+
+
+def gap_text(sm):
+  """Time gap to the car ahead / the gap the planner wants (that one contains the distance kept at a standstill)."""
+  radar, car = _message(sm, "radarState"), _message(sm, "carState")
+  if radar is None or car is None or not radar.leadOne.status:
+    return NONE
+  distance, speed = radar.leadOne.dRel, car.vEgo
+  if not speed >= 3.0:
+    return f"{distance:.0f}m", NORMAL
+  gap = min(distance / speed, 9.9)
+  control, plan = _message(sm, "carControl"), _message(sm, "longitudinalPlan")
+  if control is None or plan is None or not control.longActive or not plan.desiredDistance > 0:
+    return f"{gap:.1f}초", NORMAL
+  wanted = min(plan.desiredDistance / speed, 9.9)
+  return f"{gap:.1f}/{wanted:.1f}초", AMBER if gap < 0.7 * wanted else NORMAL
+
+
+def fork_text(sm):
+  """The next fork of the route, and whether the driver has cancelled following it."""
+  man = _message(sm, "carrotMan")
+  if man is None:
+    return NONE
+  kind = man.atcType
+  if not kind.startswith("fork"):
+    return "없음", DIM
+  side = "좌" if "left" in kind else "우"
+  if "canceled" in kind:
+    return side + " 취소됨", AMBER
+  distance = max(0, man.xDistToTurn)
+  text = f"{distance / 1000:.1f}km" if distance >= 1000 else f"{distance // 10 * 10}m"
+  return f"{side} {text}", DIM if "prepare" in kind else NORMAL
+
+
+def tiles(shares, full=True, junction_text=False, vision_card=False):
+  """One box (x, y, width, height) for each value. shares: the shares of the width of the values.
+  The junction text of the navigation takes the bottom line, the vision card (ShareData) reaches further down than the speed pills."""
+  right, face_left, face_top = FULL_EDGES if full else EDGES
+  top, bottom = 136 if vision_card else 121, 200 if junction_text else 230
+  if vision_card and not full:  # too low above the face: both lines end left of it
+    right, face_top = face_left, bottom
+  middle = min(face_top, (top + bottom - SPACE) / 2)
+  rows = ((right, top, middle), (face_left, middle + SPACE, bottom))  # right edge, top, bottom of the two lines
+  lines = LINES[len(shares)]
+  boxes, first = [], 0
+  for n, (edge, y, end) in zip(lines, rows[-len(lines):], strict=True):
+    line, x = shares[first:first + n], LEFT
+    for share in line:
+      width = (edge - LEFT - SPACE * (n - 1)) * share / sum(line)
+      boxes.append((x, y, width, end - y))
+      x += width + SPACE
+    first += n
+  return boxes
+
+
+def draw_text(text, x, y, size, room, color, font):
+  width = measure_text_cached(font_fallback(font, text), text, size).x
+  if width > room:
+    size *= room / width
+  draw_text_ui_style(text, x, y, size, color, font=font, border_width=0.0, shadow_offset=1.5, align="center", y_offset=0.0)
+
+
+class ValuePanel:
+  def __init__(self):
+    self._params = Params()
+    self._switched_on = ()
+    self._hint = "0"
+    self._rows = ()
+    self._lane = self._torque = None
+    self._params_at = self._sampled_at = self._lane_at = self._text_at = float("-inf")
+    self._error_logged = False
+
+  def _is_on(self, key):
+    try:
+      return self._params.get_bool(key)
+    except Exception:
+      return False  # before the reboot after an update the old Params build does not know the key
+
+  def _read_params(self):
+    self._switched_on = tuple(key for key, _, _ in ITEMS if self._is_on(key))
+    if OFFSET in self._switched_on:
+      self._hint = str(self._params.get("PatchCanCenterHint") or "0")
+
+  def _sample(self, sm, now):
+    dt = now - self._sampled_at
+    self._sampled_at = now
+    if not 0 <= dt < 1.0:  # first use, or an alert covered the panel: do not go on from the old values
+      self._lane = self._torque = None
+      self._text_at = float("-inf")
+
+    lane = lane_offset_cm(sm) if LANE in self._switched_on else None
+    if lane is not None:
+      self._lane = lane if self._lane is None else self._lane + (lane - self._lane) * min(1.0, dt / 0.7)
+      self._lane_at = now
+    elif now - self._lane_at > 1.0:
+      self._lane = None
+
+    torque = torque_percent(sm) if TORQUE in self._switched_on else None
+    self._torque = torque if torque is None or self._torque is None else self._torque + (torque - self._torque) * min(1.0, dt / 0.3)
+
+  def _update(self, now):
+    if not 0 <= now - self._params_at < 1.5:
+      self._params_at = now
+      self._read_params()
+    if not self._switched_on:
+      self._rows = ()
+      return
+    if 0 <= now - self._sampled_at < 0.1:
+      return
+    sm = ui_state.sm
+    self._sample(sm, now)
+    if 0 <= now - self._text_at < 0.3:  # numbers that change faster cannot be read
+      return
+    self._text_at = now
+    text = {
+      LANE: lambda: lane_text(self._lane),
+      OFFSET: lambda: offset_text(self._hint),
+      TORQUE: lambda: torque_text(self._torque),
+      GAP: lambda: gap_text(sm),
+      FORK: lambda: fork_text(sm),
+    }
+    self._rows = tuple((name, *text[key](), share) for key, name, share in ITEMS if key in self._switched_on)
+
+  def draw(self, rect, font, junction_text=False):
+    try:
+      self._update(time.monotonic())
+      if not self._rows:
+        return
+      # The road view passes a wider rectangle when it uses the whole display.
+      boxes = tiles([row[3] for row in self._rows], rect.width > 476, junction_text, bool(getattr(ui_state, "share_data", False)))
+      for (name, value, color, _), (x, y, width, height) in zip(self._rows, boxes, strict=True):
+        rl.draw_rectangle_rounded(rl.Rectangle(rect.x + x, rect.y + y, width, height), 0.25, 8, rl.Color(8, 12, 18, 125))
+        small = 8 + 0.1 * height
+        middle, below = rect.x + x + 0.5 * width, height - small - 3
+        draw_text(name, middle, rect.y + y + 2 + 0.5 * small, small, width - 8, DIM, font)
+        draw_text(value, middle, rect.y + y + small + 2 + 0.5 * below, min(34.0, below), width - 10, color, font)
+    except Exception:  # the rest of the screen must not depend on this panel
+      self._rows = ()
+      if not self._error_logged:
+        self._error_logged = True
+        cloudlog.exception("patch value panel")
+'''
+
 # ---------------------------------------------------------------------------
 # 18. CarrotPilot Web UI "패치 pull" button + backend action
 # ---------------------------------------------------------------------------
@@ -3908,7 +4382,7 @@ DISPATCHER_AFTER_GITPULL_NEW = '''      result = jobs.result_from_log(job, rc, u
               os.remove(_fb_st)
           except OSError:
             pass
-      if os.path.exists("/data/carrot_patch/apply_patch.py"):  # [IONIQ5N_V83_PATCH_RESULT]
+      if os.path.exists("/data/carrot_patch/apply_patch.py"):  # [IONIQ5N_V84_PATCH_RESULT]
         # The reset above removed the patch, so it has to go back in even when the update itself failed.
         jobs.append(job, "\\n$ re-applying Ioniq5N patch after git pull...\\n")
         patch_cmd = ["python3", "/data/carrot_patch/apply_patch.py", "--repo", repo_dir]
@@ -4498,11 +4972,11 @@ def patch_params_keys(text: str) -> tuple[str, str]:
     obsolete = ('"PatchCanCityTurnEnable"', '"PatchCanTurnMinAngle"', '"PatchCanDestStopEnable"', '"PatchCanNooForkMaxSpeed"', '"PatchCanSmoothSteerCurve"')
     lines = text.splitlines(keepends=True)
     kept = [ln for ln in lines if not any(k in ln for k in obsolete)]
-    if '"PatchCanCurveCenter"' not in text:  # the key list of an older patch: replace it as a whole
+    if '"PatchCanHudFork"' not in text:  # the key list of an older patch: replace it as a whole
         kept = [ln for ln in kept if ln.rstrip("\n") not in PARAMS_KEYS_ADD.split("\n")]
     pruned = len(kept) != len(lines)
     cur = "".join(kept)
-    out, st = insert_after(cur, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanCurveCenter"')
+    out, st = insert_after(cur, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanHudFork"')
     if pruned and st == "already":
         st = "applied"
     return out, st
@@ -4537,7 +5011,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             repo / "openpilot/selfdrive/carrot/server/features/tools/dispatcher.py",
             [
                 ("dispatcher:repo_lock", lambda t: replace_once(t, DISPATCHER_LOCK_OLD, DISPATCHER_LOCK_NEW, "[IONIQ5N_REPO_LOCK]")),
-                ("dispatcher:patch_git_pull", lambda t: replace_once(t, DISPATCHER_AFTER_GITPULL_ANCHOR, DISPATCHER_AFTER_GITPULL_NEW, "[IONIQ5N_V83_PATCH_RESULT]")),
+                ("dispatcher:patch_git_pull", lambda t: replace_once(t, DISPATCHER_AFTER_GITPULL_ANCHOR, DISPATCHER_AFTER_GITPULL_NEW, "[IONIQ5N_V84_PATCH_RESULT]")),
             ],
         ),
         (
@@ -4569,11 +5043,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             ),
             (
                 repo / "openpilot/common/params_keys.h",
-                [("params_keys:PatchCan*(25)+HS_SR", patch_params_keys)],
+                [("params_keys:PatchCan*(30)+HS_SR", patch_params_keys)],
             ),
             (
                 repo / "openpilot/selfdrive/carrot_settings.json",
-                [("settings_json:PATCH_EXP(25)", patch_carrot_settings_json)],
+                [("settings_json:PATCH_EXP(30)", patch_carrot_settings_json)],
             ),
             (
                 repo / "opendbc_repo/opendbc/car/hyundai/carstate.py",
@@ -4764,6 +5238,28 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("mici_hud:side_info_clean", lambda t: replace_once(t, MHUD_SIDE_INFO_OLD, MHUD_SIDE_INFO_NEW, "[IONIQ5N_V42_CLEAN_WHEEL_SIDE]")),
                     ("mici_hud:set_speed_clean", lambda t: replace_once(t, MHUD_SET_SPEED_OLD, MHUD_SET_SPEED_NEW, "[IONIQ5N_V81_CLEAN_SET_SPEED]")),
                     ("mici_hud:ind_rect_clean", lambda t: replace_once(t, MHUD_IND_RECT_OLD, MHUD_IND_RECT_NEW, "[IONIQ5N_V50_MICI_IND_RECT]")),
+                    ("mici_hud:values_import", lambda t: insert_after(t, MHUD_VALUES_IMPORT_ANCHOR, MHUD_VALUES_IMPORT_ADD, "[IONIQ5N_V84_VALUES_IMPORT]")),
+                    ("mici_hud:values_init", lambda t: insert_after(t, MHUD_VALUES_INIT_ANCHOR, MHUD_VALUES_INIT_ADD, "[IONIQ5N_V84_VALUES_INIT]")),
+                    ("mici_hud:whole_display", lambda t: replace_once(t, MHUD_WHOLE_OLD, MHUD_WHOLE_NEW, "[IONIQ5N_V84_WHOLE_DISPLAY]")),
+                    ("mici_hud:values_draw", lambda t: replace_once(t, MHUD_VALUES_DRAW_OLD, MHUD_VALUES_DRAW_NEW, "[IONIQ5N_V84_VALUES_DRAW]")),
+                ],
+            ),
+            (
+                repo / "openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py",
+                [
+                    ("mici_road:rect", lambda t: replace_once(t, MROAD_RECT_OLD, MROAD_RECT_NEW, "(0 if full else SIDE_PANEL_WIDTH)")),
+                    ("mici_road:full", lambda t: replace_once(t, MROAD_FULL_OLD, MROAD_FULL_NEW, "[IONIQ5N_V84_FULL_WIDTH]")),
+                    ("mici_road:fade", lambda t: replace_once(t, MROAD_FADE_OLD, MROAD_FADE_NEW, "[IONIQ5N_V84_FULL_FADE]")),
+                    ("mici_road:hud", lambda t: replace_once(t, MROAD_HUD_OLD, MROAD_HUD_NEW, "[IONIQ5N_V84_FULL_HUD]")),
+                    ("mici_road:behind", lambda t: replace_once(t, MROAD_BEHIND_OLD, MROAD_BEHIND_NEW, "[IONIQ5N_V84_FULL_BEHIND]")),
+                    ("mici_road:face", lambda t: replace_once(t, MROAD_FACE_OLD, MROAD_FACE_NEW, "[IONIQ5N_V84_FULL_FACE]")),
+                    ("mici_road:ball", lambda t: replace_once(t, MROAD_BALL_OLD, MROAD_BALL_NEW, "[IONIQ5N_V84_FULL_BALL]")),
+                ],
+            ),
+            (
+                repo / "openpilot/selfdrive/ui/mici/onroad/confidence_ball.py",
+                [
+                    ("mici_ball:round", lambda t: replace_once(t, MBALL_OLD, MBALL_NEW, "[IONIQ5N_V84_ROUND_BALL]")),
                 ],
             ),
             (
@@ -4801,11 +5297,14 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 if st == "applied":
                     any_applied = True
                 print(f"  [{'CHECK' if check_only else 'APPLY'}] {name:30s} -> {st}")
-        js_path = repo / "openpilot/selfdrive/carrot/web/js/patch_pull.js"
+        js_path = repo / PATCH_PULL_REL
         if not check_only:
             js_path.parent.mkdir(parents=True, exist_ok=True)
             js_path.write_text(PATCH_PULL_JS, encoding="utf-8", newline="\n")
             if not ui_only:
+                display_path = repo / PATCH_DISPLAY_REL
+                display_path.write_text(PATCH_DISPLAY_PY, encoding="utf-8", newline="\n")
+                py_compile.compile(str(display_path), doraise=True)
                 prebuilt = repo / "prebuilt"
                 if prebuilt.exists():
                     prebuilt.unlink()
@@ -4816,6 +5315,8 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                             fb_st.unlink()
                             print(f"  [APPLY] cleared fast-boot stamp: {fb_st}")
         print(f"  [{'CHECK' if check_only else 'APPLY'}] {'web:js/patch_pull.js':30s} -> {'ok' if check_only else 'written'}")
+        if not ui_only:
+            print(f"  [{'CHECK' if check_only else 'APPLY'}] {'mici/patch_display.py':30s} -> {'ok' if check_only else 'written'}")
     except Exception as e:
         print(f"ERROR: Patch failed ({e}). Rolling back...")
         if not check_only:
@@ -4841,9 +5342,9 @@ def main() -> int:
         existing = [rel for rel in (*PATCHED_REL_FILES, *REVERT_EXTRA_REL_FILES) if (repo / rel).exists()]
         if existing:
             subprocess.run(["git", "checkout", "--", *existing], cwd=str(repo), check=True)
-        js_p = repo / "openpilot/selfdrive/carrot/web/js/patch_pull.js"
-        if js_p.exists():
-            js_p.unlink()
+        for rel in (PATCH_PULL_REL, PATCH_DISPLAY_REL):
+            if (repo / rel).exists():
+                (repo / rel).unlink()
         if repo.resolve() == Path("/data/openpilot").resolve():
             for fb_st in (Path("/data/scons_cache/.ioniq5n_fastboot_build_stamp"), Path("/tmp/scons_cache/.ioniq5n_fastboot_build_stamp")):
                 if fb_st.exists():
