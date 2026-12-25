@@ -2,6 +2,37 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN Highway NOO, 5-Gate Safe Auto-LC & UX Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v8.3 Upgrades (same upstream commit a0672fb0; 12/25 drive logs: curves):
+  - CURVE CENTRE (lateral_planner.py, new setting PatchCanCurveCenter, default ON):
+      * The lane planner has to know how far the camera swings outwards while the car turns (metres per rad/s of yaw rate).
+        It used 1.8 - 0.0029 v^2, which is 1.2 m at 50 km/h, 0.4 m at 80 km/h and 0 from 90 km/h on. Measured on 5 sets of
+        drive logs: 1.7 m, 1.4 m and 0.5-0.9 m. Now 1.85 - 0.0013 v^2. The old value steered the car 5-8 cm to the inside.
+        Simulated on recorded curves together with PathOffset 4: median distance from the lane centre 7.6 -> 3.3 cm (12/25 drives)
+        and 10.0 -> 5.6 cm (older drives). Straights stay the same. Only lane mode is affected, not driving without lane lines.
+      * OFF is exactly the v8.2 behaviour; the switch works while driving (within 0.5 s).
+
+v8.2 Upgrades (same upstream commit a0672fb0; 12/24 drive logs: camera braking, red-light stops, K-model, lane centre):
+  - CAMERA BRAKING (carrot_serv.py, only the car's own navigation cameras):
+      * Above the target speed curve the car now asks for the even braking that is needed over the distance left, instead of
+        braking hard at the end. The speed target is never below the old one, so it never brakes earlier or harder.
+        The later a camera is seen, the more it gets the old, stronger braking: from 1.0 m/s^2 needed on, fully at 1.6 m/s^2.
+        Simulated: average strongest braking on 24 recorded approaches -0.64 -> -0.51 m/s^2; never faster at the camera.
+        AutoNaviSpeedCtrlEnd belongs at 10 (with 7, the interim value for v8.1, most of the effect is gone).
+  - RED LIGHT WITHOUT A LEAD CAR (carrot_functions.py):
+      * With 30-80 m to go the model's stop point lies 12-20 m too far. Between 20 and 80 km/h the final stop target is pulled in
+        by up to 10.6 %, fading out towards 10 m, so the car brakes earlier and less hard at the end. All stop states, the 10 m
+        dead reckoning and the lead matching see the same values as before. Not used with a radar lead or a stop by the driver.
+        Simulated on recorded stops: -2.9 -> -2.3, -2.0 -> -1.8, -2.9 -> -2.5, -3.6 -> -3.1 m/s^2, stopping up to 0.9 m earlier.
+        A wrongly detected red costs at most 3.2 km/h more (79 recorded cases, mostly 0).
+  - K-MODEL (cheddar_model.py):
+      * The K-model needs longer than the allowed 0.15 s for its first frame on this device, and modeld restarted every 5 s
+        for the whole drive. Now CD210 takes over for the rest of that boot. Scarab is not affected.
+  - LANE CENTRE HINT (lateral_planner.py, new setting PatchCanCenterHint, display only):
+      * Measures on straights in lane mode how far the car sits from the lane centre and shows the value to enter for PathOffset.
+        It never changes the steering. Nothing is shown before 10 minutes of usable driving; a new CameraYawTrimDeg starts anew.
+  - PATCH PULL (dispatcher.py): the old patch is taken out by its own script, which knows every file it changed.
+  - INSTALL NOTE: run the previous patch with --revert first. The script refuses a tree that still carries an older patch.
+
 v8.1 Upgrades (carrot-wip a0672fb0 rebase + 12/2x drive-log steering wobble fix):
   - UPSTREAM SYNC (a0672fb0, 115 commits after 30e69c65):
       * car.capnp: upstream took CarState @149 (parallaxAutoState). Patch fields use the next free ordinals.
@@ -343,7 +374,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.23-ioniq5n-v8.1"
+PATCH_VERSION = "2026.12.25-ioniq5n-v8.3"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -365,6 +396,7 @@ PATCHED_REL_FILES = [
     "opendbc_repo/opendbc/car/hyundai/carstate.py",
     "opendbc_repo/opendbc/car/hyundai/hyundaicanfd.py",
     "openpilot/selfdrive/carrot/carrot_serv.py",
+    "openpilot/selfdrive/carrot/carrot_functions.py",
     "openpilot/selfdrive/carrot/carrot_man.py",
     "openpilot/common/tbt_signal.py",
     "openpilot/common/indicator_display.py",
@@ -375,9 +407,11 @@ PATCHED_REL_FILES = [
     "tools/jetlink/blink_tbt.py",
     "tools/jetlink/blink_source.py",
     "tools/jetlink/blink_display.py",
+    "openpilot/selfdrive/controls/lib/lateral_planner.py",
     "openpilot/selfdrive/controls/lib/steer_ratio.py",
     "openpilot/selfdrive/controls/lib/latcontrol_torque.py",
     "openpilot/selfdrive/controls/controlsd.py",
+    "openpilot/selfdrive/modeld/cheddar_model.py",
     "openpilot/selfdrive/ui/mici/onroad/hud_renderer.py",
     "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",
     "launch_chffrplus.sh",
@@ -409,7 +443,7 @@ CAPNP_FIELDS = (
 )
 
 # ---------------------------------------------------------------------------
-# 3. params_keys.h additions (all 22 personal parameters)
+# 3. params_keys.h additions (25: 24 personal settings and the data of the lane-centre hint)
 # ---------------------------------------------------------------------------
 PARAMS_KEYS_ANCHOR = '    {"VehicleNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},'
 PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
@@ -433,10 +467,13 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanClusterDashedLine", {PERSISTENT, BOOL, "1"}},
     {"PatchCanClusterRadarObjects", {PERSISTENT, INT, "1"}},
     {"PatchCanClusterRadarMaxDist", {PERSISTENT, INT, "60"}},
-    {"PatchCanCleanMiciHud", {PERSISTENT, BOOL, "1"}},"""
+    {"PatchCanCleanMiciHud", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanCenterHint", {PERSISTENT, STRING, "0"}},
+    {"PatchCanCenterData", {PERSISTENT, JSON}},
+    {"PatchCanCurveCenter", {PERSISTENT, BOOL, "1"}},"""
 
 # ---------------------------------------------------------------------------
-# 4. carrot_settings.json: Dedicated "패치(실험)" (PATCH_EXP) tab for ALL 22 personal controls
+# 4. carrot_settings.json: Dedicated "패치(실험)" (PATCH_EXP) tab for ALL 24 personal controls
 # ---------------------------------------------------------------------------
 PATCH_MENU_CATEGORY = {
     "id": "PATCH_EXP",
@@ -528,6 +565,28 @@ PATCH_MENU_CATEGORY = {
                         "PatchCanCleanMiciHud",
                     ],
                 }
+            ],
+        },
+        {
+            "id": "PATCH_CAN_CENTER",
+            "ko": "차로 중앙 추천값",
+            "en": "Lane Centre Hint",
+            "zh": "车道居中建议值",
+            "groups": [
+                {
+                    "id": "PATCH_CAN_CENTER_CORE",
+                    "ko": "보기 전용·조향에 영향 없음",
+                    "en": "Read only, no effect on steering",
+                    "zh": "仅显示，不影响转向",
+                    "params": ["PatchCanCenterHint"],
+                },
+                {
+                    "id": "PATCH_CAN_CENTER_CURVE",
+                    "ko": "커브 안쪽 쏠림 보정",
+                    "en": "Curve centring",
+                    "zh": "弯道居中修正",
+                    "params": ["PatchCanCurveCenter"],
+                },
             ],
         },
     ],
@@ -781,6 +840,41 @@ PATCH_SETTING_PARAMS = [
         "ctitle": "清理Comma 4波浪背景并对齐数字与车道标",
         "cdescr": "移除Comma 4底部波浪底图，梳理车速与限速标签排版，并显示左右车道线类型标。",
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+    },
+    {
+        "group": "패치(실험)",
+        "egroup": "PATCH_EXP",
+        "cgroup": "补丁(实验)",
+        "name": "PatchCanCenterHint",
+        "title": "차로 중앙 보정 추천값 (보기 전용)",
+        "descr": "직선에서 차가 차로 중앙에서 얼마나 벗어나는지 재서 '차선치우침 좌우보정(PathOffset)'에 넣을 값을 알려 드립니다\n보기 전용이며, 이 값만으로는 조향이 바뀌지 않습니다\n4/10 min: 10분 중 4분 측정함. 아직 추천값이 없습니다\n+2 cm (12 min): 12분 측정함. PathOffset을 2로 바꾸면 됩니다 (지금 값에 더하지 않음, −: 왼쪽, +: 오른쪽)\n여러 번 주행한 결과가 이어지며, 최근 30분만 사용합니다\n값은 정차 중에 입력하고, 다음 주행에서 차의 위치를 눈으로 확인해 주시기 바랍니다\n'기본값'을 누르면 처음부터 다시 측정합니다",
+        "etitle": "Lane Centre Correction Hint (read only)",
+        "edescr": "Measures on straights how far the car sits from the lane centre and shows the value to enter for PathOffset.\nRead only: this value alone never changes the steering.\n4/10 min: 4 of 10 minutes measured, no recommendation yet.\n+2 cm (12 min): 12 minutes measured. Set PathOffset to 2 (do not add it to the present value; −: left, +: right).\nSeveral drives add up; only the last 30 minutes count.\nEnter the value while parked and check the car's position by eye on the next drive.\n'Default' starts the measurement again.",
+        "ctitle": "车道居中修正建议值（仅显示）",
+        "cdescr": "在直道上测量车辆偏离车道中央的距离，并显示应填入 PathOffset 的数值。\n仅显示：该数值本身不会改变转向。\n4/10 min：已测量10分钟中的4分钟，尚无建议值。\n+2 cm (12 min)：已测量12分钟，请将 PathOffset 设为 2（不要与当前值相加；−：左，+：右）。\n多次行驶的结果会累计，仅使用最近30分钟。\n请在停车时输入，并在下次行驶中目视确认车辆位置。\n点击“默认”将重新测量。",
+        "min": 0,
+        "max": 0,
+        "default": 0,
+        "unit": 1,
+        "control": "select",
+        "options": {
+            "ko": ["새로 측정"],
+            "en": ["Measure anew"],
+            "zh": ["重新测量"],
+        },
+        "related": ["PathOffset"],
+    },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanCurveCenter",
+        "title": "커브 안쪽 쏠림 보정",
+        "descr": "차로 모드에서 커브를 돌 때 차가 차로 안쪽으로 붙는 것을 줄입니다\nON: 주행 기록에서 측정한 값으로 계산합니다 (기본)\nOFF: v8.2와 똑같이 조향합니다\n바꾸면 1초 안에 적용됩니다. 직선과 차선을 쓰지 않는 구간의 조향은 바뀌지 않습니다",
+        "etitle": "Curve Centring",
+        "edescr": "Keeps the car from drifting to the inside of the lane in curves (lane mode).\nON: uses the value measured on drive logs (default).\nOFF: steers exactly like v8.2.\nApplies within a second. Straights and driving without lane lines are not affected.",
+        "ctitle": "弯道居中修正",
+        "cdescr": "车道模式下过弯时减少车辆偏向车道内侧。\nON：使用行驶记录中测得的数值（默认）。\nOFF：与 v8.2 的转向完全相同。\n更改后1秒内生效。直道和不使用车道线的路段不受影响。",
+        "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
+        "related": ["PathOffset"],
     },
 ]
 
@@ -1511,6 +1605,183 @@ CARROT_SERV_NEXT_CURVE_NEW = """      # [IONIQ5N_V81_NEXT_CURVE] Release only th
 # ---------------------------------------------------------------------------
 # 6b. carrot_man.py (v5.0: Dynamic intersection-only lower limit for vturn_speed)
 # ---------------------------------------------------------------------------
+CARROT_SERV_CAMERA_EVEN_ANCHOR = "  def _external_navigation_connected(self):"
+CARROT_SERV_CAMERA_EVEN_METHOD = """  def _even_camera_speed(self, speed, left_dist, limit_kph, v_kph):  # [IONIQ5N_V82_CAMERA_EVEN]
+    # Car above the profile: ask only for the even braking (v^2 - vf^2) / 2d that reaches the limit 5 s before the camera.
+    # Never below the old target, so never earlier or harder than before. A camera seen late needs the old, stronger request:
+    # the softening fades out between 1.0 and 1.6 m/s^2 of needed braking.
+    v, vf = v_kph / 3.6, limit_kph / 3.6
+    room = left_dist - vf * min(self.autoNaviSpeedCtrlEnd, 5.0)
+    if speed < v_kph and room > 0:
+      need = (v * v - vf * vf) / (2 * room)
+      even = (v - 2.8 * need) * 3.6
+      speed += max(0.0, even - speed) * min(1.0, max(0.0, (1.6 - need) / 0.6))
+    return speed
+"""
+CARROT_SERV_CAMERA_CALL_OLD = """      vehicle_camera_speed = self.calculate_current_speed(CS.speedLimitDistance,
+                                                          CS.speedLimit * self.autoNaviSpeedSafetyFactor,
+                                                          self.autoNaviSpeedCtrlEnd,
+                                                          self.autoNaviSpeedDecelRate)"""
+CARROT_SERV_CAMERA_CALL_NEW = CARROT_SERV_CAMERA_CALL_OLD + """
+      clu_ratio = getattr(CS, "vCluRatio", 1.0)  # [IONIQ5N_V82_CAMERA_CALL]
+      vehicle_camera_speed = self._even_camera_speed(vehicle_camera_speed, CS.speedLimitDistance,
+                                                     CS.speedLimit * self.autoNaviSpeedSafetyFactor,
+                                                     v_ego_kph / (clu_ratio if 0.5 < clu_ratio < 1.2 else 1.0))"""
+
+CHEDDAR_IMPORT_ANCHOR = "import numpy as np"
+CHEDDAR_IMPORT_ADD = """
+from openpilot.common.big_model_catalog import internal_failed  # [IONIQ5N_V82_KMODEL_IMPORT]"""
+CHEDDAR_INIT_OLD = "  signal_shadow = None  # The optional observer's CD210 feature contract is incompatible."
+CHEDDAR_INIT_NEW = CHEDDAR_INIT_OLD + """
+  produced = False  # [IONIQ5N_V82_KMODEL_STATE] True after the first complete live result."""
+CHEDDAR_RUN_OLD = """      validate_compiled_output(result, self.output_count)
+    except BaseException:
+      self.close()
+      raise"""
+CHEDDAR_RUN_NEW = """      validate_compiled_output(result, self.output_count)
+      self.produced = True
+    except BaseException as exc:  # [IONIQ5N_V82_KMODEL_FALLBACK]
+      self.close()
+      if getattr(self, 'k_navigation', False) and not self.produced and isinstance(exc, Exception):
+        # The K-model loads but cannot answer its first frame in time on this device. A restarted modeld would
+        # repeat that for the whole drive, so CD210 takes over for the rest of this boot. Scarab is not affected.
+        internal_failed()
+      raise"""
+
+CARROT_FN_RED_STOP_OLD = """    if stopping_active and stop_dist < 300.0:
+      stop_dist_soft = max(stop_dist - 1.0, 0.0)
+"""
+CARROT_FN_RED_STOP_NEW = """    if stopping_active and stop_dist < 300.0:
+      # [IONIQ5N_V82_RED_STOP] With 30-80 m to go the model's stop point lies 12-20 m too far and closes in late, so the
+      # braking built up at the end. Show the planner a nearer target (up to 10.6 % at 50 km/h). Only this output changes:
+      # all states above, stops behind a radar lead, below 20 km/h, from 80 km/h up and the last 10 m stay as they were.
+      if self.xState == XState.e2eStop and not lead_detected and self.user_stop_distance < 0:
+        stop_dist *= 1.0 - float(np.interp(v_ego_kph, [20, 50, 80], [0.0, 0.106, 0.0]) * np.interp(stop_dist, [10, 42], [0.0, 1.0]))
+      stop_dist_soft = max(stop_dist - 1.0, 0.0)
+"""
+
+LP_CENTER_CLASS_OLD = '''class LateralPlanner:
+  def __init__(self, CP, debug=False):
+'''
+LP_CENTER_CLASS_NEW = '''class CenterHint:  # [IONIQ5N_V82_CENTER_HINT]
+  """Display only: which PathOffset would hold the car in the lane centre? The planner never reads the answer.
+
+  Every 30 s of steady straight driving in lane mode give one value in mm (+ = right): the lateral distance from the
+  car to the line it is told to follow. That already contains the PathOffset in use and LP.offset_total, so neither a
+  changed PathOffset nor an offset the lane planner wants is learned. Shown is the median of the last 30 min.
+  """
+  TEXT, DATA = "PatchCanCenterHint", "PatchCanCenterData"
+  SETTLE, BLOCK, SAVE = 60, 600, 1200  # model frames, 20 Hz: 3 s steady before measuring, 30 s per value, 60 s between writes
+  KEEP, ENOUGH = 60, 20  # values: 30 min are kept, nothing is recommended before 10 min
+  LIMIT = 10  # cm
+
+  def __init__(self, params):
+    self.params = params
+    self.trim = params.get_int("CameraYawTrimDeg")
+    self.path_offset = None
+    self.frame = self.steady = 0
+    self.samples, self.blocks = [], []
+    self.changed = True
+    try:
+      data = params.get(self.DATA)
+      if data["trim"] == self.trim:
+        self.blocks = [int(x) for x in data["mm"]][-self.KEEP:]
+        self.changed = False
+    except Exception:
+      pass  # first drive or damaged data: measure anew
+    np.median([0.0])  # the first call loads numpy.ma (30 ms): do it now, not while driving
+    self.save()
+
+  def save(self):
+    shown = self.params.get(self.TEXT)
+    if shown == "0":  # the default: first drive, or the user pressed "Default" on the settings page
+      self.samples, self.blocks, self.changed = [], [], True
+    n = len(self.blocks)
+    if n < self.ENOUGH:
+      text = f"{n // 2}/{self.ENOUGH // 2} min"
+    else:
+      cm = int(np.clip(round(float(np.median(self.blocks)) * 0.1), -self.LIMIT, self.LIMIT))
+      text = f"{'+' if cm > 0 else ''}{cm} cm ({n // 2} min)"
+    if self.changed:
+      self.params.put_nonblocking(self.DATA, {"trim": self.trim, "mm": self.blocks})
+      self.changed = False
+    if text != shown:
+      self.params.put_nonblocking(self.TEXT, text)
+
+  def update(self, sm, LP, path_offset, lane_mode):
+    self.frame += 1
+    if self.frame % 20 == 0:
+      trim = self.params.get_int("CameraYawTrimDeg")
+      if trim != self.trim:  # the camera sees another centre now: the old values are worthless
+        self.trim, self.samples, self.blocks, self.changed = trim, [], [], True
+        self.steady = -300
+    if path_offset != self.path_offset:  # let the car move over first
+      self.path_offset = path_offset
+      self.steady = -300
+
+    CS, controls = sm['carState'], sm['controlsState']
+    left, right = float(LP.lll_y[0]), float(LP.rll_y[0])
+    target = (left + right) / 2 + LP.offset_total + path_offset
+    # lane_mode is off during any desire (lane change, turn) and ATC, and for 1 s after them
+    if (lane_mode and controls.activeLaneLine and not controls.parallaxSteeringActive and sm['carControl'].latActive and
+        sm['modelV2'].meta.laneChangeState == log.LaneChangeState.off and
+        not (CS.steeringPressed or CS.leftBlinker or CS.rightBlinker) and 40 < CS.vEgo * 3.6 < 130 and
+        abs(controls.curvature) < 3e-4 and LP.l_prob > 0.7 and LP.r_prob > 0.7 and 2.6 < right - left < 4.2 and abs(target) < 0.5):
+      self.steady += 1
+      if self.steady > self.SETTLE:
+        self.samples.append(target)
+        if len(self.samples) >= self.BLOCK:
+          self.blocks = [*self.blocks, round(float(np.median(self.samples)) * 1000)][-self.KEEP:]
+          self.samples, self.changed = [], True
+    else:
+      self.steady = min(self.steady, 0)
+
+    if self.frame % self.SAVE == 0:
+      self.save()
+
+
+class LateralPlanner:
+  def __init__(self, CP, debug=False):
+'''
+LP_CENTER_INIT_OLD = '''    self.laneless_only = True
+
+  def reset_mpc(self, x0=None):
+'''
+LP_CENTER_INIT_NEW = '''    self.laneless_only = True
+    try:  # [IONIQ5N_V82_CENTER_INIT] display only, the planner works without it
+      self.center_hint = CenterHint(self.params)
+    except Exception:
+      self.center_hint = None
+
+  def reset_mpc(self, x0=None):
+'''
+LP_CENTER_CALL_OLD = '''    pm.send('lateralPlan', plan_send)
+'''
+LP_CENTER_CALL_NEW = '''    pm.send('lateralPlan', plan_send)
+
+    if self.center_hint is not None:  # [IONIQ5N_V82_CENTER_CALL] after sending: it can neither change nor delay the plan
+      try:
+        self.center_hint.update(sm, self.LP, self.pathOffset, self.lanelines_active and plan_send.valid)
+      except Exception:
+        self.center_hint = None
+        cloudlog.exception("center hint off")
+'''
+
+LP_CURVE_PARAM_OLD = '''      self.lateralPathCost = self.params.get_float("LatMpcPathCost") * 0.01
+'''
+LP_CURVE_PARAM_NEW = '''      try:  # [IONIQ5N_V83_CURVE_CENTER_PARAM] before the reboot after an update the old Params build does not know the key
+        self.curve_center = self.params.get_bool("PatchCanCurveCenter")
+      except Exception:
+        self.curve_center = False
+      self.lateralPathCost = self.params.get_float("LatMpcPathCost") * 0.01
+'''
+LP_CURVE_RADIUS_OLD = '''    p = np.column_stack([self.v_plan, lateral_factor])
+'''
+LP_CURVE_RADIUS_NEW = '''    if self.curve_center:  # [IONIQ5N_V83_CURVE_CENTER] how far the camera swings outwards per yaw rate, measured on drive logs
+      lateral_factor = np.clip(1.85 - 0.0013 * self.v_plan**2, 0.0, np.inf)
+    p = np.column_stack([self.v_plan, lateral_factor])
+'''
+
 CM_VTURN_OLD = """  def vturn_speed(self, CS, sm):
     result = curve_speed(sm['modelV2'], CS.vEgo, self.autoCurveSpeedFactor,
                          self.carrot_serv.autoCurveSpeedLowerLimit,
@@ -3637,7 +3908,7 @@ DISPATCHER_AFTER_GITPULL_NEW = '''      result = jobs.result_from_log(job, rc, u
               os.remove(_fb_st)
           except OSError:
             pass
-      if os.path.exists("/data/carrot_patch/apply_patch.py"):  # [IONIQ5N_V81_PATCH_RESULT]
+      if os.path.exists("/data/carrot_patch/apply_patch.py"):  # [IONIQ5N_V83_PATCH_RESULT]
         # The reset above removed the patch, so it has to go back in even when the update itself failed.
         jobs.append(job, "\\n$ re-applying Ioniq5N patch after git pull...\\n")
         patch_cmd = ["python3", "/data/carrot_patch/apply_patch.py", "--repo", repo_dir]
@@ -3667,12 +3938,14 @@ DISPATCHER_AFTER_GITPULL_NEW = '''      result = jobs.result_from_log(job, rc, u
         rc1 = await jobs.stream_exec(job, ["git", "clone", patch_url, patch_dir], cwd="/data", timeout=120)
       else:
         jobs.append(job, f"$ git -C {patch_dir} fetch origin && reset --hard origin/main\\n")
-        rc1 = await jobs.stream_exec(job, ["bash", "-lc", f"git -C {patch_dir} fetch origin && git -C {patch_dir} reset --hard origin/main"], cwd=patch_dir, timeout=120)
+        rc1 = await jobs.stream_exec(job, ["bash", "-lc", f"cp {patch_dir}/apply_patch.py /tmp/carrot_patch_prev.py; git -C {patch_dir} fetch origin && git -C {patch_dir} reset --hard origin/main"], cwd=patch_dir, timeout=120)
       if rc1 != 0:
         jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc1))
         return
       jobs.progress(job, message="clean previous patch", current=2, total=4)
       jobs.append(job, f"\\n$ python3 {patch_dir}/apply_patch.py --repo {repo_dir} --revert\\n")
+      if os.path.isfile("/tmp/carrot_patch_prev.py"):  # the installed version knows every file it changed
+        await jobs.stream_exec(job, ["python3", "/tmp/carrot_patch_prev.py", "--repo", repo_dir, "--revert"], cwd=repo_dir, timeout=45)
       await jobs.stream_exec(job, ["python3", os.path.join(patch_dir, "apply_patch.py"), "--repo", repo_dir, "--revert"], cwd=repo_dir, timeout=45)
       jobs.progress(job, message="apply patch check", current=3, total=4)
       jobs.append(job, f"\\n$ python3 {patch_dir}/apply_patch.py --repo {repo_dir} --check\\n")
@@ -4225,9 +4498,11 @@ def patch_params_keys(text: str) -> tuple[str, str]:
     obsolete = ('"PatchCanCityTurnEnable"', '"PatchCanTurnMinAngle"', '"PatchCanDestStopEnable"', '"PatchCanNooForkMaxSpeed"', '"PatchCanSmoothSteerCurve"')
     lines = text.splitlines(keepends=True)
     kept = [ln for ln in lines if not any(k in ln for k in obsolete)]
+    if '"PatchCanCurveCenter"' not in text:  # the key list of an older patch: replace it as a whole
+        kept = [ln for ln in kept if ln.rstrip("\n") not in PARAMS_KEYS_ADD.split("\n")]
     pruned = len(kept) != len(lines)
     cur = "".join(kept)
-    out, st = insert_after(cur, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanClusterRadarMaxDist"')
+    out, st = insert_after(cur, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanCurveCenter"')
     if pruned and st == "already":
         st = "applied"
     return out, st
@@ -4262,7 +4537,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             repo / "openpilot/selfdrive/carrot/server/features/tools/dispatcher.py",
             [
                 ("dispatcher:repo_lock", lambda t: replace_once(t, DISPATCHER_LOCK_OLD, DISPATCHER_LOCK_NEW, "[IONIQ5N_REPO_LOCK]")),
-                ("dispatcher:patch_git_pull", lambda t: replace_once(t, DISPATCHER_AFTER_GITPULL_ANCHOR, DISPATCHER_AFTER_GITPULL_NEW, "[IONIQ5N_V81_PATCH_RESULT]")),
+                ("dispatcher:patch_git_pull", lambda t: replace_once(t, DISPATCHER_AFTER_GITPULL_ANCHOR, DISPATCHER_AFTER_GITPULL_NEW, "[IONIQ5N_V83_PATCH_RESULT]")),
             ],
         ),
         (
@@ -4294,11 +4569,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             ),
             (
                 repo / "openpilot/common/params_keys.h",
-                [("params_keys:PatchCan*(22)+HS_SR", patch_params_keys)],
+                [("params_keys:PatchCan*(25)+HS_SR", patch_params_keys)],
             ),
             (
                 repo / "openpilot/selfdrive/carrot_settings.json",
-                [("settings_json:PATCH_EXP(23)", patch_carrot_settings_json)],
+                [("settings_json:PATCH_EXP(25)", patch_carrot_settings_json)],
             ),
             (
                 repo / "opendbc_repo/opendbc/car/hyundai/carstate.py",
@@ -4345,7 +4620,13 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("carrot_serv:no_seg_limit", lambda t: replace_once(t, CARROT_SERV_SEG_LIMIT_OLD, CARROT_SERV_SEG_LIMIT_NEW, "[IONIQ5N_V81_NO_SEG_LIMIT]")),
                     ("carrot_serv:curve_unwind", lambda t: replace_once(t, CARROT_SERV_SPEED_SOURCES_OLD, CARROT_SERV_SPEED_SOURCES_NEW, "[IONIQ5N_V60_CURVE_AND_UNWIND]")),
                     ("carrot_serv:next_curve", lambda t: replace_once(t, CARROT_SERV_NEXT_CURVE_OLD, CARROT_SERV_NEXT_CURVE_NEW, "[IONIQ5N_V81_NEXT_CURVE]")),
+                    ("carrot_serv:camera_even", lambda t: insert_before(t, CARROT_SERV_CAMERA_EVEN_ANCHOR, CARROT_SERV_CAMERA_EVEN_METHOD, "[IONIQ5N_V82_CAMERA_EVEN]")),
+                    ("carrot_serv:camera_call", lambda t: replace_once(t, CARROT_SERV_CAMERA_CALL_OLD, CARROT_SERV_CAMERA_CALL_NEW, "[IONIQ5N_V82_CAMERA_CALL]")),
                 ],
+            ),
+            (
+                repo / "openpilot/selfdrive/carrot/carrot_functions.py",
+                [("carrot_functions:red_stop", lambda t: replace_once(t, CARROT_FN_RED_STOP_OLD, CARROT_FN_RED_STOP_NEW, "[IONIQ5N_V82_RED_STOP]"))],
             ),
             (
                 repo / "openpilot/selfdrive/carrot/carrot_man.py",
@@ -4425,6 +4706,16 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 ],
             ),
             (
+                repo / "openpilot/selfdrive/controls/lib/lateral_planner.py",
+                [
+                    ("lateral_planner:center_class", lambda t: replace_once(t, LP_CENTER_CLASS_OLD, LP_CENTER_CLASS_NEW, "[IONIQ5N_V82_CENTER_HINT]")),
+                    ("lateral_planner:center_init", lambda t: replace_once(t, LP_CENTER_INIT_OLD, LP_CENTER_INIT_NEW, "[IONIQ5N_V82_CENTER_INIT]")),
+                    ("lateral_planner:center_call", lambda t: replace_once(t, LP_CENTER_CALL_OLD, LP_CENTER_CALL_NEW, "[IONIQ5N_V82_CENTER_CALL]")),
+                    ("lateral_planner:curve_param", lambda t: replace_once(t, LP_CURVE_PARAM_OLD, LP_CURVE_PARAM_NEW, "[IONIQ5N_V83_CURVE_CENTER_PARAM]")),
+                    ("lateral_planner:curve_radius", lambda t: replace_once(t, LP_CURVE_RADIUS_OLD, LP_CURVE_RADIUS_NEW, "[IONIQ5N_V83_CURVE_CENTER]")),
+                ],
+            ),
+            (
                 repo / "openpilot/selfdrive/controls/lib/steer_ratio.py",
                 [("steer_ratio:high_speed_rate", lambda t: replace_whole(t, STEER_RATIO_FULL, "[IONIQ5N_V47_HS_SR]"))],
             ),
@@ -4442,6 +4733,14 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("controlsd:high_speed_sr", lambda t: replace_once(t, CONTROLSD_SR_OLD, CONTROLSD_SR_NEW, "[IONIQ5N_V47_CONTROLSD_SR]")),
                     ("controlsd:lat_inputs", lambda t: replace_once(t, CONTROLSD_LAT_INPUTS_OLD, CONTROLSD_LAT_INPUTS_NEW, "[IONIQ5N_V81_LAT_INPUTS]")),
                     ("controlsd:curv_hold", lambda t: replace_once(t, CONTROLSD_CURV_HOLD_OLD, CONTROLSD_CURV_HOLD_NEW, "[IONIQ5N_V81_CURV_HOLD]")),
+                ],
+            ),
+            (
+                repo / "openpilot/selfdrive/modeld/cheddar_model.py",
+                [
+                    ("cheddar:import", lambda t: insert_after(t, CHEDDAR_IMPORT_ANCHOR, CHEDDAR_IMPORT_ADD, "[IONIQ5N_V82_KMODEL_IMPORT]")),
+                    ("cheddar:state", lambda t: replace_once(t, CHEDDAR_INIT_OLD, CHEDDAR_INIT_NEW, "[IONIQ5N_V82_KMODEL_STATE]")),
+                    ("cheddar:kmodel_fallback", lambda t: replace_once(t, CHEDDAR_RUN_OLD, CHEDDAR_RUN_NEW, "[IONIQ5N_V82_KMODEL_FALLBACK]")),
                 ],
             ),
             (

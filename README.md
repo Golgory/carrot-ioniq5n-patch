@@ -11,7 +11,17 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch/main/install_on_comma.sh)
 ```
 
-## 포함 패치 내역 (`v8.1`)
+## 포함 패치 내역 (`v8.3`)
+- **`v8.3` 커브 안쪽 쏠림 보정 (업스트림 `a0672fb0` 그대로)**:
+  - **커브 (`lateral_planner.py`, `PatchCanCurveCenter`, 기본 ON)**: 차로 모드 계획기가 쓰는 카메라 회전 반경을 주행 기록에서 측정한 값(`1.85 - 0.0013 v²`, 이전 `1.8 - 0.0029 v²`)으로 교체. 이전 값은 커브에서 차를 5~8 cm 안쪽으로 붙임. OFF는 `v8.2`와 같은 조향.
+  - 직선과 레인리스 조향은 바뀌지 않음. 모의 계산과 저장된 주행 로그로 검증함. 실주행 확인 전.
+- **`v8.2` 카메라 감속·빨간불 정지·K-model·차로 중앙 추천값 (업스트림 `a0672fb0` 그대로)**:
+  - **카메라 감속 (`carrot_serv.py`)**: 목표 속도보다 빠를 때 끝에서 급하게 줄이지 않고 남은 거리에 맞춰 고르게 감속. 요청 속도는 이전 버전보다 낮아지지 않으며, 늦게 인식한 카메라(필요 감속 1.6 m/s² 이상)는 기존 제동을 그대로 사용. `AutoNaviSpeedCtrlEnd`는 `10` 권장.
+  - **앞차 없는 빨간불 정지 (`carrot_functions.py`)**: 20~80 km/h에서 최종 정지 목표를 최대 10.6% 앞당겨 더 일찍, 덜 세게 제동. 정지 위치는 최대 0.9 m 앞. 레이더 앞차가 있거나 운전자가 정지시킨 경우에는 적용하지 않음.
+  - **K-model (`cheddar_model.py`)**: 첫 프레임 제한 시간(150 ms)을 넘기면 `modeld`가 반복 재시작하던 문제 수정. 그 부팅 동안 CD210으로 전환.
+  - **차로 중앙 보정 추천값 (`lateral_planner.py`, `PatchCanCenterHint`)**: 레인 모드 직선에서 10분 이상 재서 `PathOffset`에 넣을 값을 표시. 보기 전용이며 조향은 바꾸지 않음.
+  - **`[패치 pull]`**: 이전 패치를 그 패치의 스크립트로 먼저 되돌린 뒤 새 버전을 적용.
+  - 모의 계산과 저장된 주행 로그로 검증함. 실주행 확인 전.
 - **`v8.1` 업스트림 `a0672fb0` 리베이스 & 조향·차선변경·속도 정리**:
   - **조향 (`controlsd.py`)**: S-커브 곡률 필터와 설정 `PatchCanSmoothSteerCurve` 제거. 목표 곡률이 NaN/무한대이면 마지막 값을 최대 0.5초만 유지한 뒤 정상값이 돌아올 때까지 횡제어 해제.
   - **차선변경·회전 (`desire_helper.py`, `blink_tbt.py`, `blink_source.py`)**: 자동 차선변경은 매번 새로 켜진 방향지시등(1초 이상)이 있어야 시작하고, 변경이 끝날 때까지 방향지시등 유지. 변경 중 반대로 조향하면 같은 분기에서 다시 시도하지 않음. 옆 차로가 막혀 보류된 자동 회전은 교차로 지점을 지난 뒤 시작하지 않음. 저속 급회전 전환은 운전자가 직접 그 방향으로 조향할 때만 동작. 자동 추월은 크루즈 작동 중에만 동작.
@@ -120,7 +130,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Golgory/carrot-ioniq5n-patch
   - 사전 깜박이 예고 `1.0초` 정합 및 고속도로 분기 상한속도 `80 km/h` (v8.0+부터 업스트림 `VehicleNaviAtcHighwaySpeed` 통합 + `v8.0.1` 완만 램프 곡률 상향 덮어쓰기 방지 캡 적용)
 - `generator/hyundai/hyundai_canfd.dbc` + `hyundai_canfd_generated.dbc`: Ioniq 5 N 고속도로 램프 곡률(`0x4DC`, path=9)·램프 세그먼트(`0x4C1`, 예비) 추가 (scons DBC 재생성 안전 + 동적 `name_to_msg` 가드)
 - `car.capnp`: `CarState` 순정 CAN 보강 필드 4개(`@150~@153`: `vehicleNaviTurnNextLanes`, `vehicleNaviSegmentSpeedLimit`, `tbtLeftRearBlocked`, `vehicleNaviLinkClass`) 추가 (업스트림 `@133~@149` 공존 및 번호 충돌 자동 사전 검사 포함)
-- `params_keys.h` + `carrot_settings.json`: 당근웹 설정 **`패치(실험)`** (`PATCH_EXP`), 22개 개인 제어 항목(21 `PatchCan*` + `SteerRatioHighSpeedRate`)
+- `params_keys.h` + `carrot_settings.json`: 당근웹 설정 **`패치(실험)`** (`PATCH_EXP`), 24개 개인 제어 항목(23 `PatchCan*` + `SteerRatioHighSpeedRate`)
   - **순정 CAN 보강 (4)**: `PatchCanAtcEnable`, `PatchCanLeftAtcAutoLc`, `PatchCanArterialForkAngle`, `PatchCanLowSpeedManualTurn`
   - **고속도로 NOO·램프 (4)**: `PatchCanHighwayNooEnable`, `PatchCanHwExitLcDist`(2000m), `PatchCanRamp4dcEnable`, `PatchCanNooArmDist`(600m) *(분기 상한속도는 업스트림 `VehicleNaviAtcHighwaySpeed` 사용)*
   - **고속도로 안전 자동 추월 (5)**: `PatchCanAutoOvertakeEnable`, `PatchCanAutoOvertakeReturn`, `PatchCanOvertakeMinSpeed`(70), `PatchCanOvertakeSpeedDiff`(15), `PatchCanOvertakeBlockDist`(2000m)

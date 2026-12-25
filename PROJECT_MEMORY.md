@@ -1,15 +1,15 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-24 KST
-- **현재 배포 버전**: `PATCH_VERSION = "2026.12.23-ioniq5n-v8.1"` (`apply_patch.py`, SHA-256 `74f5502dc35112475b9db54c191a394ad0e4e2bb64d3b1e76dea0a3aca9168ec`, GitHub `Golgory/carrot-ioniq5n-patch` `main`, 실차 Comma 4 `carrot-wip` **`a0672fb0`** + **AGNOS `20.8-carrot-bt1`**)
+- **최종 갱신일**: 2026-12-25 KST
+- **현재 배포 버전 (실차 + GitHub `main`)**: `PATCH_VERSION = "2026.12.25-ioniq5n-v8.3"`, SHA-256 `c28f2b4cd0d53aa1a1f671d69ac93ae0075689e56c0752b50b2850cf410d406c`, 30개 파일, 110 ops. 실차 Comma 4 `carrot-wip` **`a0672fb0`** + **AGNOS `20.8-carrot-bt1`**, 2026-12-25 저녁 설치, 재부팅 후 점검 45/45. **실주행 확인 전.**
 - **기반 이력 (`v8.0.2`까지)**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`30e69c658c`, `34265956` +25커밋, AGNOS `20.8-carrot-bt1` 업그레이드 완료, `v8.0.2` 무충돌 94/94 통과)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 고속 부팅** + **`v7.9.3` 저속 핑퐁·커브 지연 해소** + **`v8.0` `car.capnp @149..@152` & 중복 패치 제거(`PATCH_EXP 24→23`)** + **`v8.0.1` NOO 램프 상한 & S-커브 8.33 m/s 동기화** + **`v8.0.2` LC1→2 램프 상한·슬립레인 래치·S턴 락아웃 해소**
-- **최종 감사 판정**: `v8.1` **Gemini 4 Carbon (`high`) CONFIRM (0 Critical / 0 Major / 1 Minor / 2 Info)** — 경미 1건: 옆 차로가 막혀 보류된 자동 회전이 30 km/h 아래로 떨어지면 교차로 지점을 지난 뒤에도 시작될 수 있음(`v8.0.2`와 동일, 유지).
+- **최종 감사 판정**: `v8.3` **Gemini 4 Carbon (`high`) CONFIRM (0 Critical / 0 Major / 1 Minor / 4 Info)**. `v8.1` **Gemini 4 Carbon (`high`) CONFIRM (0 Critical / 0 Major / 1 Minor / 2 Info)** — 경미 1건: 옆 차로가 막혀 보류된 자동 회전이 30 km/h 아래로 떨어지면 교차로 지점을 지난 뒤에도 시작될 수 있음(`v8.0.2`와 동일, 유지).
 - **사용자 운영 선호**:
   - **멀티에이전트 구동 필수**: 향후 분석·리베이스·검증·구현 작업은 항상 **멀티에이전트(병렬 서브에이전트 / Orca 워커)**로 수행한다.
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
   - N16 v8 모델: 외장 장치(Jetson/eGPU) 전용이므로 패스 확정.
   - 업스트림 `carrot-wip`에 정식 반영된 CAN 기능·설정은 커스텀 패치에서 제거하고 순정 당근파일럿 설정으로 대체하는 최소화 원칙 적용 (`v7.0`~`v8.0`).
-  - 개인 패치 설정은 모두 전용 탭 **`"패치(실험)"` (`PATCH_EXP`, 22개)**에만 통합 배치.
+  - 개인 패치 설정은 모두 전용 탭 **`"패치(실험)"` (`PATCH_EXP`, 24개)**에만 통합 배치.
   - **네트워크 자동 탐색 규칙**: 업데이트/점검 시 콤마 4 IP가 불분명하거나 응답이 없으면 **로컬 PC의 내부 IP 대역(`/24`, `ipconfig` 기준)에서 `:7000` / `:6999` 포트를 자동 스캔**해 콤마 4를 찾아 적용한다(사용자 재문의 최소화).
   - 2026-12-08 기준 아이오닉 5 N 전용 하드웨어·기능 스위치 35개 유지 + 튜닝값 68개 기본값 초기화 완료; 업스트림 `NaviTurn` 채택에 따라 **`VehicleNaviRouteDrive=1`**, **`VehicleNaviAtcSeparateSettings=0`** 유지(`AtcPreLaneChange`/`VehicleNaviAtcPreLaneChange`는 업스트림 `d5727364`에서 완전 퇴역).
 
@@ -20,16 +20,46 @@
 | 항목 | 상세 정보 |
 | :--- | :--- |
 | **차량** | 2024 현대 아이오닉 5 N (`HYUNDAI_IONIQ_5_N`, ccNC CAN-FD, HDA II, `hyundai_m` 하네스) |
-| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.45.220:7000`** (2026-12-23, 이전 `172.30.1.81` / `172.30.1.44` / `192.168.1.208`, 복구 포트 `:6999`), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
+| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`172.30.1.39:7000`** (2026-12-25, 이전 `172.30.1.29` / `192.168.45.220` / `172.30.1.81` / `172.30.1.44` / `192.168.1.208`, 복구 포트 `:6999`), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
 | **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`a0672fb0`** (AGNOS `20.8-carrot-bt1`, Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
-| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v8.1`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
-| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**27개** 파일 수정 + `web/js/patch_pull.js`, **`99 ops`**, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
+| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v8.3`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `PROJECT_MEMORY.md`) |
+| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**30개** 파일 수정 + `web/js/patch_pull.js`, **`110 ops`**, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
 | **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v8.1`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v8.3`)
+
+### `v8.3` (2026-12-25 — 같은 업스트림 `a0672fb0`, **실차 설치 완료 / GitHub 공개 / 실주행 확인 전**)
+- **커브 안쪽 쏠림 (`lateral_planner.py`, `PatchCanCurveCenter`, 기본 1)**: 차로 모드 계획기의 카메라 회전 반경을 `1.8 - 0.0029 v²`에서 실측 `1.85 - 0.0013 v²`(0 미만은 0)로 교체. 0이면 v8.2와 동일. 0.5초마다 읽으므로 주행 중 전환 가능. 레인리스에는 효과 없음.
+- **모의 (`PathOffset 4`, `CustomSteerDeltaDown 8` 상태)**: 커브 안쪽 쏠림 중앙값 12/25 주행 8.4→3.3 cm, 이전 주행 94구간 10.5→5.6 cm. 직선 흔들림 ×1.02, 핸들 ×0.99, 토크 ×0.99. 조향 반응이 20% 약하면 우커브에서 바깥으로 약 8 cm.
+- **콤마 시험**: 시험 결과 v8.2와 동일(새 실패 없음). 실제 계획기에서 스위치 0은 14,397개 계획 모두 v8.2와 동일, 스위치 1은 커브 조향이 몇 % 작아짐, 계산 실패 0, 계산 시간 동일.
+- **파일**: `v83/apply_patch.py` SHA-256 `c28f2b4cd0d53aa1a1f671d69ac93ae0075689e56c0752b50b2850cf410d406c`, 30개 파일, 110 ops. 작업 폴더는 v8.2와 같은 위치의 `v83`.
+- **감사**: Gemini 4 Carbon (`high`) CONFIRM (0 Critical / 0 Major / 1 Minor / 4 Info). 경미 1건: `install.py` 없이 `deploy.sh`만 직접 쓰고 백업까지 지우면 `rollback.sh`가 v8.2 파일을 못 찾고 아무것도 바꾸지 않은 채 멈춤 → `install.py put`을 쓰면 해당 없음. 참고: 이미 바깥쪽이던 커브 구간(전체의 21~25%)은 3~4 cm 더 바깥, 연속 S커브는 이득 없음(+0.1~0.7 cm).
+- **설치 때 생긴 문제 (빌드 시각 충돌)**: 콤마 4는 부팅 때 시계가 틀리면 `build_time.py`가 매번 같은 시각(HEAD 커밋 시각 + 1초)으로 맞춤. 새 `params.o`가 이전 부팅 때와 같은 초(16:12:43)에 만들어졌고, SCons `MD5-timestamp`가 바뀌지 않은 파일로 판단해 이전 `libcommon.a`/`params_pyx.so`를 캐시에서 꺼냄 → `Native Params do not match this checkout` 화면. 설정 키를 추가하는 모든 업데이트에서 다시 생길 수 있음.
+  - **복구 방법 (확인됨)**: 시계가 맞은 뒤 `carrot_params_keys.sha256`과 새 `params.o`의 캐시 파일을 지우고 `scripts/ensure_params_build.sh` → `params_check.py` → `scons -j3 --cache-populate --minimal` → 재부팅. **GPU 그룹이 있는 셸에서 실행할 것**: `systemd-run --uid=comma`로 실행하면 GPU를 못 찾아 주행 모델을 CPU용으로 만듦.
+  - **다음 배포부터**: 재부팅 전에 시계가 맞는 상태에서 이 빌드를 먼저 끝내고 `params_check.py`로 확인.
+- **되돌리기**: 웹 `패치(실험)`에서 스위치 OFF, 또는 `bash /data/carrot_deploy/rollback.sh` 후 재부팅(v8.2로 돌아감).
+
+### `v8.2` (2026-12-25 — 같은 업스트림 `a0672fb0`, **같은 날 `v8.3`에 포함 / 실주행 확인 전**)
+- **카메라 감속 (`carrot_serv.py`)**: 목표 속도 곡선보다 빠를 때 남은 거리에 필요한 만큼 고르게 감속. 요청 속도는 v8.1(같은 설정)보다 낮아지지 않음. 필요한 감속이 1.0 m/s²를 넘으면 기존 제동으로 되돌아가기 시작해 1.6 m/s²부터 완전히 기존 방식. 모의: 저장된 90회 주행의 카메라 접근 39건에서 최대 제동 평균 -0.58→-0.46, 최악 -1.51→-1.00 m/s², 카메라 통과 속도 차이 최대 +0.1 km/h.
+- **앞차 없는 빨간불 정지 (`carrot_functions.py`)**: 20~80 km/h에서 최종 정지 목표만 최대 10.6% 앞당김(10 m 이내는 0%). 상태 변수는 v8.1과 동일. 모의: -2.92→-2.32, -2.04→-1.80, -2.87→-2.45, -3.62→-3.09 m/s², 정지 위치는 최대 0.9 m 앞. 실제 정지점이 늦게 정확히 잡힌 경우에는 0.3~0.45 m/s² 더 세게 제동할 수 있음. 레이더 앞차가 있으면 효과 없음. 잘못 인식한 빨간불 79건에서 추가 속도 손실 최대 3.2 km/h.
+- **K-model (`cheddar_model.py`)**: 첫 프레임이 150 ms를 넘기면 그 부팅 동안 CD210으로 전환. K-model 자체가 빨라지는 것은 아님.
+- **차로 중앙 보정 추천값 (`lateral_planner.py`, `PatchCanCenterHint`, 보기 전용)**: 레인 모드 직선에서 10분 이상 재서 `PathOffset`에 넣을 값을 표시. 조향은 바꾸지 않음. `CameraYawTrimDeg`를 바꾸면 처음부터 다시 측정. 추천값이 바뀔 때마다 당근웹 변경 기록에 남음(알려진 경미 사항).
+- **`[패치 pull]` (`dispatcher.py`)**: 이전 패치를 그 패치의 스크립트로 먼저 되돌림. v8.1 위에 바로 적용하면 거부함(`--revert` 먼저).
+- **설정 변경 (2026-12-25 저녁, 주차 상태, 실주행 확인 전)**: `AutoNaviSpeedCtrlEnd 7→10`(카메라 감속), `PathOffset 0→4`(직선에서 왼쪽 약 4 cm 쏠림), `CustomSteerDeltaDown 6→8`(턴 끝 토크 해제). 되돌리기: `7`(v8.1로 되돌릴 때만) `/ 0 / 6`.
+- **감사**: 1차 후보(`01a4a9aa…`)는 Gemini 4 Carbon (`high`)이 카메라와 빨간불에서 REJECT(중대 5건) → 수정 → 2차(`88f5f984…`) 세 부분 모두 CONFIRM(0 Critical / 0 Major). 이후 변경은 `dispatcher.py`의 표식 이름 하나와 변경 기록 문구뿐.
+- **설치 기록**: 콤마에서 시험 263개(새 실패 없음), 실제 계획기 비교 6구간 모두 v8.1과 동일, 설치·되돌리기 예행 131항목 통과 후 설치. 되돌리기: `bash /data/carrot_deploy/rollback.sh` 후 재부팅. 재부팅 직후에는 기기 시계가 과거로 표시될 수 있으므로 `postboot`은 시계가 맞은 뒤 실행(12/24 K-model 오류를 새 오류로 세는 오경보 있었음).
+
+### 12/25 주행 분석 (`4d1`~`4d4`, 160세그먼트, v8.1 상태로 주행)
+- **직선**: 토크 1~3 Hz `0.0141→0.0078`, 핸들 각도 0.8~2 Hz `0.128→0.061°` 합격. 남은 움직임은 레인↔레인리스 전환 구간에 집중(핸들 움직임 약 2배).
+- **고속도로와 일반도로(제한 60~80)**: 중앙에서 벗어난 거리 중앙값 5 / 9 cm, 20 cm 초과 3 / 16%, 레인리스 비율 7 / 30%, 모드 전환 2.2 / 8.1회/분, 양쪽 차선 인식 97 / 85%, 차로 폭 3.34 / 3.03 m.
+- **레인 모드를 0.5초 더 유지하는 방안**: 모의에서 커브가 3~23% 나빠져 **기각**.
+- **차로 중앙 자동 보정**: 자동 적용의 이득은 평균 0.3 cm. 표시 전용으로 유지하고 값은 한 번 직접 입력.
+- **커브**: 레인 모드 우 1~2 cm, 좌 13~15 cm 안쪽. 원인은 왼쪽 약 4 cm 고정 쏠림 + 계획기의 카메라 회전 반경이 작음(5~8 cm) + 급한 램프의 토크 한계.
+- **턴 60° 이상 41회**: 운전자가 먼저 조향한 경우 72%, 그 뒤 모델이 더 작게 돌려고 함. 내비 회전 3회는 시스템이 처음부터 조향했고 모두 정상. 안내: 30 km/h 아래에서 회전 전에 방향지시등.
+- **상태**: 조향 오류 0, 프로세스 오류 0, 최고 60.5 °C. -2 m/s² 넘는 제동 26회 중 25회가 앞차. `TFollowGap1 95→120`은 사용자 답변 대기.
 
 ### `v8.1` (2026-12-24 — `carrot-wip` `a0672fb0`(+115커밋) 리베이스 + 흔들림·커브 원인 분석 + 병렬 감사 지적 수정)
 - **흔들림 원인 (749세그먼트 분석)**: tanh 마찰항은 주원인이 아님(모의 영향 0~3%). 가장 큰 원인은 목표 곡률 자체의 움직임이고, 토크 루프가 이전보다 강하게 조여진 점(`LateralTorqueAccelFactor=3200`, `LateralTorqueFriction=50`, `LatMpcJerkCost=2`)이 두 번째. 증가분의 약 절반은 원인 미확정(도로 차이 포함).
@@ -40,6 +70,16 @@
 - **다음 주행 판정 기준 (핸즈오프, 40 km/h 초과, 8초 이상 구간)**: 토크 1~3 Hz 표준편차 기준 0.0141 → 0.0105 이하 합격, 0.0125 이상 불합격. 핸들 각도 0.8~2 Hz 기준 0.128° → 0.105° 이하 합격.
 - **알아둘 동작 차이**: 연속 두 차로 이동 시 두 번째 변경은 약 14~18초 뒤. 변경 중 반대로 조향해 분기를 거부하면, 300 m 안에 바로 이어지는 같은 방향 분기도 자동 변경하지 않음(운전자가 직접 이동). 30 km/h 이상 자동 회전은 회전 방향 옆·뒤·앞이 막혀 있으면 대기.
 - **배포**: `deploy.sh`/`rollback.sh`(콤마 `/data/carrot_deploy`)로 설치. `/data/params/d`는 심볼릭 링크이므로 백업은 `cp -aL`. 순정 상태로 한 번이라도 부팅하면 `PatchCan*` 설정값이 삭제됨. 콤마에서 빌드 두 개를 동시에 돌리지 말 것(12/23 커널 패닉 발생).
+- **첫 실주행 결과 (2026-12-24 저녁, `4cd`~`4d0`, 50 km)**: 토크 1~3 Hz `0.0103` 합격. 핸들 각도 `0.099°`와 차로 내 흔들림 `3.1 cm`는 줄었으나 데이터 부족으로 미확정.
+- **실차 파라미터 변경 2차 (2026-12-24 23:13, 코드 변경 없음, 실주행 확인 전)**: `LatMpcInputOffset 4→0`, `CustomSteerDeltaDown 4→6`. 되돌리기: `4 / 4`.
+  - **커브 안쪽 쏠림**: 좌우 모두 약 10~20 cm 안쪽(업데이트 전에도 동일). `LatMpcInputOffset=4`가 차로를 4% 앞서 읽어 경로를 약 8% 더 휘게 하며 쏠림의 약 절반을 차지. 모의 예상(중앙값): 우 15→5 cm, 좌 27→16 cm. 레인리스에는 효과 없음. 바깥으로 30 cm 넘게 벗어나는 시간은 0→1%.
+  - **직각 턴 끝 과회전**: 조향 토크 해제가 느림(409→0에 1.0초). 뚜렷한 3건 중 2건이 이 원인, 1건은 주행 모델이 도로보다 크게 돌려고 한 것(설정으로 해결 불가). 모의 예상: 심한 턴의 과회전 약 10~20% 감소, 일부 턴은 바깥으로 최대 1.3 m 더 벗어날 수 있음. Panda 한도는 10. `CustomSteerDeltaDownLC=0`이므로 차선변경에도 6이 적용됨.
+- **`CameraYawTrimDeg`**: 0이 아니면 `calibrationd`의 자동 보정이 멈춤(업스트림 동작). 로그 `initData`의 값은 경로 시작 시점 값이라 주행 중 변경은 반영되지 않음. 현재 `-50`(사용자 설정).
+- **급감속 분석 (2026-12-25, `4ac`~`4d0` 중심)**: 카메라 접근 32건 중 -1.0 m/s² 이상은 11건(앞차 6, 빨간불 3, 가속 페달 해제 직후 2). 카메라만 원인인 15건은 -0.37~-0.74로 완만.
+  - **설정 변경 (2026-12-25, 실주행 확인 전)**: `AutoNaviSpeedCtrlEnd 10→7`(업스트림 기본값). 되돌리기: `10`. `AutoNaviSpeedDecelRate`는 커브·방지턱·램프와 함께 쓰므로 60 유지.
+  - **빨간불 정지**: 모델 정지점이 60 m 앞에서 실제보다 13~22 m 멀다가 가까워지며 제동이 끝에서 세짐(`4ce` 827초 -3.2). 설정으로는 해결 불가, 코드 수정 후보 있음.
+  - **앞차 정지**: 간격 1단계 0.95초에서 늦게 시작해 따라잡는 제동. 후보 `TFollowGap1 95→120`(모의 최대 제동 중앙값 -1.84→-1.74, 차간 50 km/h에서 +3.5 m), 미적용.
+- **k-model 사용 불가**: 계산량이 Scarab의 약 5배라 첫 프레임에서 150 ms 제한을 넘겨 `modeld`가 약 5초마다 재시작(`4c9`~`4cc`, 140회). 업스트림 문제이며 Scarab 유지. CD210 자동 전환 수정안은 작성했으나 미설치.
 
 ### `v8.0.2` (2026-12-20 — 4-에이전트 Carbon `high` 420세그먼트 로그 감사 보강 4건 + 실차 MDPS 토크 물리 한계 규명 & 커브 감속 튜닝)
 - **코드 보강 4건 (`carrot_serv.py`, `desire_helper.py` — 전수 리플레이 무회귀 검증)**:
