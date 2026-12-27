@@ -2,6 +2,12 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN Highway NOO, 5-Gate Safe Auto-LC & UX Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v8.5 Upgrades (upstream carrot-wip a0672fb0 -> ebd5b1a5, 72 commits; no driving code of the patch is changed):
+  - dispatcher.py: upstream changed the line that lets one Git job run at a time (git_reset_repo_preview); the patch follows it.
+  - car.capnp: upstream now uses @150 (parallaxCrossingTrackId), so the 4 fields of the patch moved from @150-@153 to @151-@154.
+  - Upstream switches every device once to a new road screen and a new web page (CarrotUiRenderer and CarrotWebMode = 1). Neither
+    contains the patch: keep both at 0 to have the road screen of v8.4 and the web tab PATCH_EXP.
+
 v8.4 Upgrades (same upstream commit a0672fb0; display only, no driving code is changed):
   - THE WHOLE DISPLAY (augmented_road_view.py, confidence_ball.py): with the clean HUD the camera picture reaches the right edge.
     The black column (60 of 536 units) is gone; the ball keeps its place, size and colours and lies behind the texts.
@@ -385,7 +391,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.25-ioniq5n-v8.4"
+PATCH_VERSION = "2026.12.27-ioniq5n-v8.5"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -4370,8 +4376,8 @@ class ValuePanel:
 ACTIONS_ANCHOR = '  "git_pull",'
 ACTIONS_ADD = '  "patch_git_pull",  # [IONIQ5N_CAN_ATC_NOO_PATCH]'
 
-DISPATCHER_LOCK_OLD = '  return (action.startswith("git_") and action != "git_log") or action == "rebuild_all" or ('
-DISPATCHER_LOCK_NEW = '  return (action.startswith("git_") and action != "git_log") or action in ("rebuild_all", "patch_git_pull") or (  # [IONIQ5N_REPO_LOCK]'
+DISPATCHER_LOCK_OLD = '  return (action.startswith("git_") and action not in ("git_log", "git_reset_repo_preview")) or action == "rebuild_all" or ('
+DISPATCHER_LOCK_NEW = '  return (action.startswith("git_") and action not in ("git_log", "git_reset_repo_preview")) or action in ("rebuild_all", "patch_git_pull") or (  # [IONIQ5N_REPO_LOCK]'
 
 DISPATCHER_AFTER_GITPULL_ANCHOR = '      result = jobs.result_from_log(job, rc, update_summary=update_summary, summary_key="git_result_pull_done") if update_summary else jobs.result_from_log(job, rc)\n      jobs.finish(job, ok=rc == 0, result=result)\n      return'
 DISPATCHER_AFTER_GITPULL_NEW = '''      result = jobs.result_from_log(job, rc, update_summary=update_summary, summary_key="git_result_pull_done") if update_summary else jobs.result_from_log(job, rc)

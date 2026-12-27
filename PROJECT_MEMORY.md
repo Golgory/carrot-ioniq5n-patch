@@ -1,9 +1,9 @@
 # Ioniq 5 N CarrotPilot Pure-CAN ATC / NOO 프로젝트 메모리 & 인수인계 문서
 
-- **최종 갱신일**: 2026-12-25 KST
-- **현재 배포 버전 (실차 + GitHub `main`)**: `PATCH_VERSION = "2026.12.25-ioniq5n-v8.4"`, SHA-256 `ac04649425630106705d36f7016a5f4eeda57d03670165741001f4412cea08ae`, 32개 파일 + 새 파일 2개, 121 ops. 실차 Comma 4 `carrot-wip` **`a0672fb0`** + **AGNOS `20.8-carrot-bt1`**, 2026-12-25 23:44 설치, 사전 빌드 후 23:46 재부팅, 부팅 후 점검 45/45 통과(사라진 설정 없음, 새 스위치 5개는 ON). **`v8.2`~`v8.4` 모두 실주행 확인 전.**
+- **최종 갱신일**: 2026-12-27 KST
+- **현재 배포 버전 (실차)**: `PATCH_VERSION = "2026.12.27-ioniq5n-v8.5"`, SHA-256 `b11240446c2229751c9b8b4efe21c774cc6cc464ae6127091fb18605bcc0d0ad`, 32개 파일 + 새 파일 2개, 122곳. 실차 Comma 4 `carrot-wip` **`ebd5b1a5`** + **AGNOS `20.8-carrot-bt1`**, 2026-12-27 19:08 설치, 사전 빌드 6분 후 19:15 재부팅, 부팅 후 점검 46/46 통과(사라진 설정 없음, 패치 설정 29개 값 그대로, 화면·당근웹은 기존 것). **새 업스트림과 합친 상태는 실주행 확인 전.** 이전 배포: `v8.4` SHA-256 `ac04649425630106705d36f7016a5f4eeda57d03670165741001f4412cea08ae`(업스트림 `a0672fb0`).
 - **기반 이력 (`v8.0.2`까지)**: `bin9208/carrot-rust-dev` → **최신 업스트림 `ajouatom/openpilot` `carrot-wip` (`30e69c658c`, `34265956` +25커밋, AGNOS `20.8-carrot-bt1` 업그레이드 완료, `v8.0.2` 무충돌 94/94 통과)** + `/data/openpilot/pydeps` 오프라인 휠 부트스트랩 + C++ SCons 빌드 + **`v7.6` 고속 부팅** + **`v7.9.3` 저속 핑퐁·커브 지연 해소** + **`v8.0` `car.capnp @149..@152` & 중복 패치 제거(`PATCH_EXP 24→23`)** + **`v8.0.1` NOO 램프 상한 & S-커브 8.33 m/s 동기화** + **`v8.0.2` LC1→2 램프 상한·슬립레인 래치·S턴 락아웃 해소**
-- **최종 감사 판정**: `v8.4` **Gemini 4 Carbon (`high`) CONFIRM (0 Critical / 0 Major / 4 Minor / 3 Info)**: 경미 4건과 토크 색 경계 1건을 고친 최종본을 같은 감사자가 다시 확인해 **CONFIRM**(새 지적은 배포하지 않는 시험 파일 1건, 수정함). `v8.3` **Gemini 4 Carbon (`high`) CONFIRM (0 Critical / 0 Major / 1 Minor / 4 Info)**. `v8.1` **Gemini 4 Carbon (`high`) CONFIRM (0 Critical / 0 Major / 1 Minor / 2 Info)** — 경미 1건: 옆 차로가 막혀 보류된 자동 회전이 30 km/h 아래로 떨어지면 교차로 지점을 지난 뒤에도 시작될 수 있음(`v8.0.2`와 동일, 유지).
+- **최종 감사 판정**: `v8.5` **Gemini 4 Carbon (`high`) CONFIRM (0 Critical / 0 Major / 4 Minor / 4 Info)**. 경미 4건은 운용 주의: ① GitHub에 `v8.5`를 올리기 전 `[패치 pull]`을 누르면 패치가 빠지고 재부팅 때 패치 설정 29개가 지워짐, ② 재부팅 전에 시동을 켜면 화면 설정이 지워질 수 있음(`install.py reboot`가 막음), ③ 당근웹 `설정 초기화`는 두 화면 설정을 `모던`(1)으로 바꿈, ④ `모던`으로 바꾸면 표시값·패치 pull이 없고 모던 웹의 업데이트는 패치를 지움. `v8.4` **Gemini 4 Carbon (`high`) CONFIRM (0 Critical / 0 Major / 4 Minor / 3 Info)**: 경미 4건과 토크 색 경계 1건을 고친 최종본을 같은 감사자가 다시 확인해 **CONFIRM**(새 지적은 배포하지 않는 시험 파일 1건, 수정함). `v8.3` **Gemini 4 Carbon (`high`) CONFIRM (0 Critical / 0 Major / 1 Minor / 4 Info)**. `v8.1` **Gemini 4 Carbon (`high`) CONFIRM (0 Critical / 0 Major / 1 Minor / 2 Info)** — 경미 1건: 옆 차로가 막혀 보류된 자동 회전이 30 km/h 아래로 떨어지면 교차로 지점을 지난 뒤에도 시작될 수 있음(`v8.0.2`와 동일, 유지).
 - **사용자 운영 선호**:
   - **멀티에이전트 구동 필수**: 향후 분석·리베이스·검증·구현 작업은 항상 **멀티에이전트(병렬 서브에이전트 / Orca 워커)**로 수행한다.
   - 독립 감사 모델은 **Gemini 4 Carbon (`high`)** (`--agent antigravity --model gemini-4-carbon --effort high`) 사용 (**Opus 미사용**).
@@ -21,16 +21,35 @@
 | 항목 | 상세 정보 |
 | :--- | :--- |
 | **차량** | 2024 현대 아이오닉 5 N (`HYUNDAI_IONIQ_5_N`, ccNC CAN-FD, HDA II, `hyundai_m` 하네스) |
-| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`172.30.1.39:7000`** (2026-12-25, 이전 `172.30.1.29` / `192.168.45.220` / `172.30.1.81` / `172.30.1.44` / `192.168.1.208`, 복구 포트 `:6999`), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
-| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`a0672fb0`** (AGNOS `20.8-carrot-bt1`, Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
+| **기기 / 네트워크** | Comma 4 (`mici`), 최근 확인 IP **`192.168.45.38:7000`** (2026-12-27, 이전 `172.30.1.39` / `172.30.1.29` / `192.168.45.220` / `172.30.1.81` / `172.30.1.44` / `192.168.1.208`, 복구 포트 `:6999`), Web Terminal PTY `/ws/terminal_pty` (`pty_output` base64 JSON) |
+| **기반 오픈파일럿** | `ajouatom/openpilot` 브랜치 **`carrot-wip`**, 순정 커밋 **`ebd5b1a5`** (AGNOS `20.8-carrot-bt1`, Python + Cython/C++ SCons 빌드, `/data/openpilot/pydeps` 오프라인 휠 부트스트랩) |
 | **GitHub 별도 패치 저장소** | `https://github.com/Golgory/carrot-ioniq5n-patch` (Public, `main`, Unix LF) |
-| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v8.4`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `CHANGELOG.md`, `PROJECT_MEMORY.md`) |
-| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**32개** 파일 수정 + 새 파일 `web/js/patch_pull.js`, `ui/mici/patch_display.py`, **`121 ops`**, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
+| **로컬 패치 경로** | `C:\Users\golgo\Desktop\Ai Work\개인 사용\Utility\carrot-ioniq5n-patch\` (**`apply_patch.py`** [현행 `carrot-wip` Python용 `v8.5`], `apply_rust_patch.py` [보관용 Rust `v1.2`], `install_on_comma.sh`, `README.md`, `CHANGELOG.md`, `PROJECT_MEMORY.md`) |
+| **Comma 4 설치 경로** | `/data/carrot_patch` (별도 Git 클론), 패치 대상 `/data/openpilot` (**32개** 파일 수정 + 새 파일 `web/js/patch_pull.js`, `ui/mici/patch_display.py`, **122곳**, `--revert` 및 생성 코너레이더 DBC 자동 복구 지원) |
 | **로컬 PC 참고** | Windows PowerShell 5.1 (`&&`/`||` 미지원, `;` 사용), `git.exe` 미설치 → GitHub 푸시는 **`gh api`**(Git Blobs/Tree/Commit/Ref API) 사용, Comma 4 원격 실행은 WebSocket PTY(`comma_ws_exec.py`) + 600B base64 청크 업로드 사용 (`MAX_CANON=4096` 회피) |
 
 ---
 
-## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v8.4`)
+## 2. 버전별 핵심 변경 이력 (`v4.2 → rust-v1.2 → v8.5`)
+
+### `v8.5` (2026-12-27 — 업스트림 `ebd5b1a5`(+72커밋) 리베이스, **실주행 확인 전**)
+- **패치와의 충돌**: 122곳 중 1곳(`dispatcher.py`의 `_needs_repo_lock` 줄, 업스트림이 `git_reset_repo_preview` 추가). `car.capnp` 패치 필드는 `@150~@153` → `@151~@154`(업스트림이 `@150`에 `parallaxCrossingTrackId`). 옛 로그는 옛 스키마로 읽어야 함.
+- **`모던` 화면·웹**: 업스트림 `openpilot/common/startup_display.py`가 첫 부팅에 `CarrotUiRenderer=1`, `CarrotWebMode=1`로 바꾸고 `/data/carrot/state/modern-display-v1.done`을 남김. 두 화면에 패치가 없으므로 재부팅 전에 둘 다 `0`으로 쓰고 표시 파일을 만들어 둠.
+- **업스트림에서 이 차에 영향이 있는 것**: `lead_margin.py`(14~79 km/h에서 앞차와 가까워질 때 최대 0.45 m/s² 추가 감속, 합쳐서 -1.8 m/s²보다 세지 않음), 판다 펌웨어(100 ms 넘게 밀린 조향·제동 명령 폐기, 첫 부팅에 자동 기록), 앞차를 따라 멈춘 뒤 초록불 알림. AGNOS, 파이썬 패키지, tinygrad, 주행 모델은 같음.
+- **시험**: 콤마에서 설치·되돌리기 예행 133개 항목 통과. 시험 파일 262개 실행: 결과가 `v8.4`와 같음(남은 실패는 `v8.4`에도 있는 것), 새 업스트림 시험(앞차 여유 31개, 앱 시각 13개)과 패치 자체 시험(빨간불 정지 16개, 카메라·내비 우선순위 77개, 모델 선택 11개) 통과. PC에서 그린 주행 화면 69장이 `v8.4`와 픽셀까지 같음.
+- **감사**: **Gemini 4 Carbon (`high`) CONFIRM (0 Critical / 0 Major / 4 Minor / 4 Info)**. 경미 4건은 운용 주의: ① GitHub에 `v8.5`를 올리기 전 `[패치 pull]`을 누르면 패치가 빠지고 재부팅 때 패치 설정 29개가 지워짐, ② 재부팅 전에 시동을 켜면 화면 설정이 지워질 수 있음(`install.py reboot`가 막음), ③ 당근웹 `설정 초기화`는 두 화면 설정을 `모던`(1)으로 바꿈, ④ `모던`으로 바꾸면 표시값·패치 pull이 없고 모던 웹의 업데이트는 패치를 지움.
+- **시험 환경 주의**: AGNOS `20.8`은 `comma.service`를 뺀 모든 서비스를 128 MB로 제한함(`/lib/systemd/system/service.d/background.conf`). `systemd-run -p MemoryMax=…`는 무시되므로 시작 뒤 `systemctl set-property --runtime`으로 올려야 함. 실제 설치는 웹 터미널(`comma.service`)에서 돌아 해당 없음.
+- **되돌리기**: `bash /data/carrot_deploy/rollback.sh`, `prebuild.sh absent`, 재부팅 → `a0672fb0` + `v8.4`.
+
+### 12/26~27 주행 분석 (`4d5`~`4d7`, 129 km, 처음으로 `v8.2`~`v8.4` 코드로 주행)
+- **점검**: 토크 1~3 Hz 0.0082, 좌우 흔들림 2.6 cm로 기준 안. 오른쪽 커브(65 km/h 이상)에서 바깥으로 20 cm 넘게 벌어진 비율 0~3 %(이전 5~7 %). 큰 회전 뒤 운전자가 되돌린 비율 40 %(20회 중 8회, 이전 57 %, p = 0.22로 아직 증명 안 됨). 카메라 6곳에서 급제동 없음. 빨간불 정지는 표본 부족.
+- **`PatchCanCurveCenter` 기대 효과는 보이지 않음**: 레인 모드 커브에서 안쪽 8.5 cm로 `v8.1`(8.5 cm)과 같음(예상 3.3 cm).
+- **15:20 램프(반경 240→35 m, 32~37 km/h) 좌우 흔들림**: 차선 신뢰도가 떨어져 레인리스로 갔다가 정확히 1초 뒤 레인 모드로 돌아오기를 반복. 두 모드의 목표가 달라 바뀔 때마다 핸들 목표가 최대 22.6° 뜀. 14:24~14:25 정체 구간은 모델이 감속을 예상할 때마다(`LaneModelSpeedGuard`) 바뀐 것.
+- **모드가 바뀌는 원인(정확한 재현, 99.6 % 일치)**: 약한 차선 59 %, 감속 예상 22 %, 방향지시·ATC 15 %, 18 km/h 미만 4 %.
+- **반복 전환 빈도**: `UseLaneLineSpeed` 30일 때 100분당 1.5회, 20일 때 7.7회(p = 0.002, 도로와 버전 차이는 배제 못 함).
+- **레인리스 전체 전환 모의(503구간, 167분)**: 직선에서 중앙보다 약 12 cm 왼쪽, 60 km/h 이상 커브에서 안쪽 12 → 28 cm(30 cm 초과 14 → 48 %), 저속 직선의 느린 핸들 움직임 1.45배. 대신 전환 충격이 없고 빠른 토크 떨림은 절반. 권장하지 않음.
+- **검토 대상(미적용)**: 모드가 바뀔 때 1.0~1.5초에 걸쳐 섞기. 목표 각도 뜀이 최대 22° → 4~6°, 위치 손해 없음. 20 km/h 미만의 느린 흔들림은 그대로.
+- **`PathOffset` -4 유지**: 사용자가 주행하면서 차가 오른쪽으로 쏠린다고 느껴 12/27 15:07에 +4 → -4로 바꿈(+가 오른쪽). 카메라 기준 직선 위치는 -1.3 → -6.8 cm. 추천값 +4~+5는 카메라가 본 차선을 기준으로 한 것이라 카메라 자체의 치우침은 알 수 없음. 운전자의 판단을 기준으로 함.
 
 ### `v8.4` (2026-12-25 — 같은 업스트림 `a0672fb0`, 화면 전용, **실주행 확인 전**)
 - **액정 전체 사용 (사용자 요청)**: `hud_renderer.whole_display`(깔끔한 HUD ON, OBD 동글 없음)이면 `augmented_road_view.py`가 `SIDE_PANEL_WIDTH` 60을 빼지 않음. 그리는 순서: 영상 → 하단 음영 → 신뢰도 원 → HUD(폭 498) → 후측방 경고 → 경고창 → 얼굴(+60, +9) → 신호등. 신뢰도 원은 검은 사각형 대신 둥근 그림(`confidence_ball.draw_circle_gradient`). 저장된 주행 71분에서 원의 중심 높이는 중앙값 y 90, 5~95 % 58~183이고, 44 %의 시간은 y 121 아래에 닿으므로 원을 글자 뒤에 둠.
