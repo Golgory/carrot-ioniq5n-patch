@@ -2,6 +2,21 @@
 Ioniq 5 N (2024, ccNC CAN-FD) Pure-CAN Highway NOO, 5-Gate Safe Auto-LC & UX Patch
 for CarrotPilot (ajouatom/openpilot carrot-wip).
 
+v8.6 Upgrades (same upstream commit ebd5b1a5):
+  - MODE FADE (controlsd.py, new setting PatchCanModeFade, default 5 = 0.5 s, 0 = off):
+      * Lane mode and laneless driving want different steering angles. At every change of the mode the target jumped (12/27 drive: up to
+        19 degrees of the wheel, several times in one ramp). Now the difference at the change is kept and goes to zero within the time.
+      * Simulated on 438 recorded changes at 22-60 km/h: largest jump 18.9 -> 9.7 degrees, at most 5 cm further in or out than before.
+      * Not above 60 km/h (the jumps are small there and a late ramp costs room), not with a turn signal, not during a lane change or turn
+        and not while the driver steers or the command is near the torque limit: a running fade ends within 0.2 to 0.5 s, a new one does not
+        start. 0 is exactly the v8.5 steering.
+  - MODERN WEB PAGE (settings, launcher, new file scripts/ioniq5n_patch_worker.sh; the web package of upstream is not touched):
+      * The tab PATCH_EXP has a page "패치 업데이트": PatchCanPull = 1 fetches the newest patch and shows the result in the same item.
+      * The lane-centre hint is shown as a list of values (PatchCanCenterShown), because that page shows numbers only.
+      * After an update from that page the patch is put back by itself. If it does not fit, the update is undone and the page says so.
+      * A copy of the patch settings is kept on the device and lost ones are put back at the start.
+      * CarrotUiRenderer defaults to 0: "reset settings" no longer switches to the road screen without the patch.
+
 v8.5 Upgrades (upstream carrot-wip a0672fb0 -> ebd5b1a5, 72 commits; no driving code of the patch is changed):
   - dispatcher.py: upstream changed the line that lets one Git job run at a time (git_reset_repo_preview); the patch follows it.
   - car.capnp: upstream now uses @150 (parallaxCrossingTrackId), so the 4 fields of the patch moved from @150-@153 to @151-@154.
@@ -391,7 +406,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PATCH_VERSION = "2026.12.27-ioniq5n-v8.5"
+PATCH_VERSION = "2026.12.27-ioniq5n-v8.6"
 DEFAULT_PATCH_REPO_URL = "https://github.com/Golgory/carrot-ioniq5n-patch.git"
 DEFAULT_PATCH_DIR = "/data/carrot_patch"
 
@@ -466,7 +481,7 @@ CAPNP_FIELDS = (
 )
 
 # ---------------------------------------------------------------------------
-# 3. params_keys.h additions (30: 29 personal settings and the data of the lane-centre hint)
+# 3. params_keys.h additions (33: 31 settings on the page, the text and the data of the lane-centre hint)
 # ---------------------------------------------------------------------------
 PARAMS_KEYS_ANCHOR = '    {"VehicleNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},'
 PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
@@ -498,7 +513,10 @@ PARAMS_KEYS_ADD = """    {"PatchCanAtcEnable", {PERSISTENT, BOOL, "1"}},
     {"PatchCanHudOffset", {PERSISTENT, BOOL, "1"}},
     {"PatchCanHudTorque", {PERSISTENT, BOOL, "1"}},
     {"PatchCanHudGap", {PERSISTENT, BOOL, "1"}},
-    {"PatchCanHudFork", {PERSISTENT, BOOL, "1"}},"""
+    {"PatchCanHudFork", {PERSISTENT, BOOL, "1"}},
+    {"PatchCanModeFade", {PERSISTENT, INT, "5"}},
+    {"PatchCanCenterShown", {PERSISTENT, INT, "0"}},
+    {"PatchCanPull", {PERSISTENT, INT, "0"}},"""
 
 # ---------------------------------------------------------------------------
 # 4. carrot_settings.json: Dedicated "패치(실험)" (PATCH_EXP) tab for ALL 24 personal controls
@@ -592,7 +610,14 @@ PATCH_MENU_CATEGORY = {
                         "PatchCanClusterRadarMaxDist",
                         "PatchCanCleanMiciHud",
                     ],
-                }
+                },
+                {
+                    "id": "PATCH_CAN_CURVE_FADE",
+                    "ko": "레인 모드 전환",
+                    "en": "Lane mode changes",
+                    "zh": "车道模式切换",
+                    "params": ["PatchCanModeFade"],
+                },
             ],
         },
         {
@@ -606,7 +631,7 @@ PATCH_MENU_CATEGORY = {
                     "ko": "보기 전용·조향에 영향 없음",
                     "en": "Read only, no effect on steering",
                     "zh": "仅显示，不影响转向",
-                    "params": ["PatchCanCenterHint"],
+                    "params": ["PatchCanCenterShown"],
                 },
                 {
                     "id": "PATCH_CAN_CENTER_CURVE",
@@ -615,6 +640,21 @@ PATCH_MENU_CATEGORY = {
                     "zh": "弯道居中修正",
                     "params": ["PatchCanCurveCenter"],
                 },
+            ],
+        },
+        {
+            "id": "PATCH_CAN_UPDATE",
+            "ko": "패치 업데이트",
+            "en": "Patch Update",
+            "zh": "补丁更新",
+            "groups": [
+                {
+                    "id": "PATCH_CAN_UPDATE_CORE",
+                    "ko": "받기와 결과",
+                    "en": "Get it, result",
+                    "zh": "获取与结果",
+                    "params": ["PatchCanPull"],
+                }
             ],
         },
         {
@@ -890,29 +930,196 @@ PATCH_SETTING_PARAMS = [
         "cdescr": "移除Comma 4底部波浪底图，梳理车速与限速标签排版，并显示左右车道线类型标。",
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
     },
-    {
-        "group": "패치(실험)",
-        "egroup": "PATCH_EXP",
-        "cgroup": "补丁(实验)",
-        "name": "PatchCanCenterHint",
-        "title": "차로 중앙 보정 추천값 (보기 전용)",
-        "descr": "직선에서 차가 차로 중앙에서 얼마나 벗어나는지 재서 '차선치우침 좌우보정(PathOffset)'에 넣을 값을 알려 드립니다\n보기 전용이며, 이 값만으로는 조향이 바뀌지 않습니다\n4/10 min: 10분 중 4분 측정함. 아직 추천값이 없습니다\n+2 cm (12 min): 12분 측정함. PathOffset을 2로 바꾸면 됩니다 (지금 값에 더하지 않음, −: 왼쪽, +: 오른쪽)\n여러 번 주행한 결과가 이어지며, 최근 30분만 사용합니다\n값은 정차 중에 입력하고, 다음 주행에서 차의 위치를 눈으로 확인해 주시기 바랍니다\n'기본값'을 누르면 처음부터 다시 측정합니다",
-        "etitle": "Lane Centre Correction Hint (read only)",
-        "edescr": "Measures on straights how far the car sits from the lane centre and shows the value to enter for PathOffset.\nRead only: this value alone never changes the steering.\n4/10 min: 4 of 10 minutes measured, no recommendation yet.\n+2 cm (12 min): 12 minutes measured. Set PathOffset to 2 (do not add it to the present value; −: left, +: right).\nSeveral drives add up; only the last 30 minutes count.\nEnter the value while parked and check the car's position by eye on the next drive.\n'Default' starts the measurement again.",
-        "ctitle": "车道居中修正建议值（仅显示）",
-        "cdescr": "在直道上测量车辆偏离车道中央的距离，并显示应填入 PathOffset 的数值。\n仅显示：该数值本身不会改变转向。\n4/10 min：已测量10分钟中的4分钟，尚无建议值。\n+2 cm (12 min)：已测量12分钟，请将 PathOffset 设为 2（不要与当前值相加；−：左，+：右）。\n多次行驶的结果会累计，仅使用最近30分钟。\n请在停车时输入，并在下次行驶中目视确认车辆位置。\n点击“默认”将重新测量。",
-        "min": 0,
-        "max": 0,
-        "default": 0,
-        "unit": 1,
-        "control": "select",
-        "options": {
-            "ko": ["새로 측정"],
-            "en": ["Measure anew"],
-            "zh": ["重新测量"],
-        },
-        "related": ["PathOffset"],
-    },
+    {'group': '패치(실험)',
+     'egroup': 'PATCH_EXP',
+     'cgroup': '补丁(实验)',
+     'name': 'PatchCanCenterShown',
+     'title': '차로 중앙 보정 추천값 (보기 전용)',
+     'descr': '직선에서 차가 차로 중앙에서 벗어난 정도를 재서 PathOffset(차선치우침 좌우보정)에 넣을 값을 알려 드립니다\n'
+              '보기 전용. 이 값만으로는 조향이 바뀌지 않음\n'
+              '카메라가 본 차선이 기준. 카메라가 치우쳐 있으면 실제 중앙과 다르므로 눈으로 본 위치가 우선\n'
+              "'4/10분 측정함'은 아직 추천값이 없다는 뜻\n"
+              "'+2 cm'는 PathOffset을 2로 바꾸라는 뜻 (지금 값에 더하지 않음)\n"
+              '최근 30분 주행만 사용\n'
+              "'측정 전'을 고르면 처음부터 다시 측정 (다른 값은 골라도 되돌아감)",
+     'etitle': 'Lane Centre Correction Hint (read only)',
+     'edescr': 'Measures on straights how far the car sits from the lane centre and shows the value to enter for PathOffset.\n'
+               'Read only: this value alone never changes the steering.\n'
+               'It relies on the lane lines the camera sees. If the camera points to one side, the true centre is different: trust your eyes first.\n'
+               "'4 of 10 min measured' means no recommendation yet.\n"
+               "'+2 cm' means: set PathOffset to 2 (do not add it to the present value).\n"
+               'Only the last 30 minutes of driving count.\n'
+               "Choose 'Nothing yet' to measure anew (any other choice changes back).",
+     'ctitle': '车道居中修正建议值（仅显示）',
+     'cdescr': '在直道上测量车辆偏离车道中央的距离，并显示应填入 PathOffset 的数值。\n仅显示：该数值本身不会改变转向。\n以摄像头识别的车道线为准。若摄像头偏向一侧，与实际中央会有差异，请以目视为准。\n“已测量 4/10 分钟”表示尚无建议值。\n“+2 cm”表示将 PathOffset 设为 2（不要与当前值相加）。\n仅使用最近30分钟的行驶数据。\n选择“尚未测量”将重新测量（选择其他值会自动恢复）。',
+     'min': 0,
+     'max': 31,
+     'default': 0,
+     'unit': 1,
+     'control': 'select',
+     'options': {'ko': ['측정 전 (고르면 새로 측정)',
+                        '0/10분 측정함',
+                        '1/10분 측정함',
+                        '2/10분 측정함',
+                        '3/10분 측정함',
+                        '4/10분 측정함',
+                        '5/10분 측정함',
+                        '6/10분 측정함',
+                        '7/10분 측정함',
+                        '8/10분 측정함',
+                        '9/10분 측정함',
+                        '-10 cm (왼쪽)',
+                        '-9 cm (왼쪽)',
+                        '-8 cm (왼쪽)',
+                        '-7 cm (왼쪽)',
+                        '-6 cm (왼쪽)',
+                        '-5 cm (왼쪽)',
+                        '-4 cm (왼쪽)',
+                        '-3 cm (왼쪽)',
+                        '-2 cm (왼쪽)',
+                        '-1 cm (왼쪽)',
+                        '0 cm',
+                        '+1 cm (오른쪽)',
+                        '+2 cm (오른쪽)',
+                        '+3 cm (오른쪽)',
+                        '+4 cm (오른쪽)',
+                        '+5 cm (오른쪽)',
+                        '+6 cm (오른쪽)',
+                        '+7 cm (오른쪽)',
+                        '+8 cm (오른쪽)',
+                        '+9 cm (오른쪽)',
+                        '+10 cm (오른쪽)'],
+                 'en': ['Nothing yet (choose to measure anew)',
+                        '0 of 10 min measured',
+                        '1 of 10 min measured',
+                        '2 of 10 min measured',
+                        '3 of 10 min measured',
+                        '4 of 10 min measured',
+                        '5 of 10 min measured',
+                        '6 of 10 min measured',
+                        '7 of 10 min measured',
+                        '8 of 10 min measured',
+                        '9 of 10 min measured',
+                        '-10 cm (left)',
+                        '-9 cm (left)',
+                        '-8 cm (left)',
+                        '-7 cm (left)',
+                        '-6 cm (left)',
+                        '-5 cm (left)',
+                        '-4 cm (left)',
+                        '-3 cm (left)',
+                        '-2 cm (left)',
+                        '-1 cm (left)',
+                        '0 cm',
+                        '+1 cm (right)',
+                        '+2 cm (right)',
+                        '+3 cm (right)',
+                        '+4 cm (right)',
+                        '+5 cm (right)',
+                        '+6 cm (right)',
+                        '+7 cm (right)',
+                        '+8 cm (right)',
+                        '+9 cm (right)',
+                        '+10 cm (right)'],
+                 'zh': ['尚未测量（选择此项重新测量）',
+                        '已测量 0/10 分钟',
+                        '已测量 1/10 分钟',
+                        '已测量 2/10 分钟',
+                        '已测量 3/10 分钟',
+                        '已测量 4/10 分钟',
+                        '已测量 5/10 分钟',
+                        '已测量 6/10 分钟',
+                        '已测量 7/10 分钟',
+                        '已测量 8/10 分钟',
+                        '已测量 9/10 分钟',
+                        '-10 cm（左）',
+                        '-9 cm（左）',
+                        '-8 cm（左）',
+                        '-7 cm（左）',
+                        '-6 cm（左）',
+                        '-5 cm（左）',
+                        '-4 cm（左）',
+                        '-3 cm（左）',
+                        '-2 cm（左）',
+                        '-1 cm（左）',
+                        '0 cm',
+                        '+1 cm（右）',
+                        '+2 cm（右）',
+                        '+3 cm（右）',
+                        '+4 cm（右）',
+                        '+5 cm（右）',
+                        '+6 cm（右）',
+                        '+7 cm（右）',
+                        '+8 cm（右）',
+                        '+9 cm（右）',
+                        '+10 cm（右）']},
+     'related': ['PathOffset']},
+    {'group': '패치(실험)',
+     'egroup': 'PATCH_EXP',
+     'cgroup': '补丁(实验)',
+     'name': 'PatchCanPull',
+     'title': '패치 받기 (패치 pull)',
+     'descr': '새 패치를 받아 적용하고 결과를 보여 줍니다\n'
+              '0: 대기\n'
+              '1: 지금 받기 (주차 중에만). 30초쯤 뒤 브라우저를 새로고침하면 결과가 보임\n'
+              '3: 완료. 재부팅해야 적용됨\n'
+              '6: 새 패치가 맞지 않아 쓰던 패치를 그대로 둠\n'
+              "8: 당근파일럿 업데이트 뒤 패치를 자동으로 다시 넣음. 업데이트 화면에서 '수정한 파일'이 있다고 하면 다시 시도해 계속하면 됨\n"
+              '9: 패치가 새 버전과 맞지 않아 업데이트를 되돌림. 같은 버전을 한 번 더 설치하면 패치 없이 설치됨\n'
+              '11: 실패. 터미널에서 tail -40 /data/carrot_patch_log.txt 로 확인\n'
+              '12: 패치는 적용됨. 이 당근파일럿 버전에서는 패치 받기와 자동 유지가 동작하지 않으므로 새 패치는 기존 당근웹의 [패치 pull]로 받기',
+     'etitle': 'Get the Patch (patch pull)',
+     'edescr': 'Fetches and installs the newest patch and shows the result.\n'
+               '0: Idle\n'
+               '1: Get it now (only while parked). Reload the browser page after about 30 seconds to see the result\n'
+               '3: Done, takes effect after a reboot\n'
+               '6: The new patch does not fit, the present one stays\n'
+               '8: After an update of CarrotPilot the patch was put back in by itself. If the update page reports edited files, try again and go on\n'
+               '9: The patch does not fit the new version, the update was undone. Installing the same version once more keeps it, without the patch\n'
+               '11: Failed. See tail -40 /data/carrot_patch_log.txt in the terminal\n'
+               '12: The patch is applied, but this version of CarrotPilot does not start the helper of this page: get new patches with [patch pull] in the legacy web page',
+     'ctitle': '获取补丁',
+     'cdescr': '获取并安装最新补丁，并显示结果。\n'
+               '0: 待机\n'
+               '1: 立即获取（仅限驻车时）。约30秒后刷新浏览器页面查看结果\n'
+               '3: 完成，重启后生效\n'
+               '6: 新补丁不匹配，保留原补丁\n'
+               '8: 更新 CarrotPilot 后已自动重新应用补丁。若更新页面提示有已修改文件，请重试并继续\n'
+               '9: 补丁与新版本不匹配，已撤销更新。再次安装同一版本则不带补丁安装\n'
+               '11: 失败，请在终端执行 tail -40 /data/carrot_patch_log.txt 查看\n'
+               '12: 补丁已应用，但此版本不会启动本页的辅助程序：请在旧版网页中使用 [patch pull] 获取新补丁',
+     'min': 0,
+     'max': 12,
+     'default': 0,
+     'unit': 1,
+     'control': 'select',
+     'options': {'ko': ['대기',
+                        '지금 받기',
+                        '받는 중',
+                        '완료 · 재부팅하세요',
+                        '이미 최신 패치입니다',
+                        '실패 · 인터넷 연결 확인',
+                        '실패 · 새 패치가 맞지 않아 이전 패치 유지',
+                        '실패 · 주차 후 다시 시도',
+                        '업데이트 뒤 패치 다시 적용 · 재부팅하세요',
+                        '업데이트를 되돌림 · 패치가 새 버전과 맞지 않음',
+                        '패치 빠짐 · 이 버전과 맞지 않음',
+                        '실패 · 기록 확인',
+                        '적용됨 · 재부팅하세요 (이 버전에서는 패치 받기가 동작하지 않음)'],
+                 'en': ['Idle',
+                        'Get it now',
+                        'Working',
+                        'Done, reboot',
+                        'Already the newest patch',
+                        'Failed: check the internet',
+                        'Failed: new patch does not fit, kept the present one',
+                        'Failed: park first',
+                        'Put back in after the update, reboot',
+                        'Update undone: the patch does not fit the new version',
+                        'Patch missing: does not fit this version',
+                        'Failed: see the log',
+                        'Applied, reboot (this page cannot get patches with this version)'],
+                 'zh': ['待机', '立即获取', '处理中', '完成，请重启', '已是最新补丁', '失败：请检查网络', '失败：新补丁不匹配，保留原补丁', '失败：请先驻车', '更新后已重新应用补丁，请重启', '已撤销更新：补丁与新版本不匹配', '补丁缺失：与此版本不匹配', '失败：请查看记录', '已应用，请重启（此版本无法在此获取补丁）']}},
     {
         "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
         "name": "PatchCanCurveCenter",
@@ -981,11 +1188,29 @@ PATCH_SETTING_PARAMS = [
         "cdescr": "下一个岔路的方向和距离（좌=左，우=右）。\n在岔路前400米内反向转动方向盘取消后显示 취소됨（已取消），更早的取消不会显示。없음=无岔路。",
         "min": 0, "max": 1, "default": 1, "unit": 1, "control": "toggle",
     },
+    {
+        "group": "패치(실험)", "egroup": "PATCH_EXP", "cgroup": "补丁(实验)",
+        "name": "PatchCanModeFade",
+        "title": "레인 모드 전환 부드럽게(5)",
+        "descr": "레인 모드와 레인리스가 바뀔 때 핸들이 갑자기 움직이지 않도록 두 조향을 섞는 시간 (x0.1초)\n0: 끔. v8.5와 똑같이 조향\n5: 0.5초 (기본)\n60 km/h 미만에서만 작동. 방향지시등을 켜거나 차선변경·회전 중이거나 핸들을 직접 돌리거나 급커브에서 조향이 한계에 가까우면 곧(0.2~0.5초) 끝남\n값이 크면 더 부드럽지만 커브에서 차가 몇 cm 더 안쪽이나 바깥으로 갈 수 있음. 1초 안에 적용됨",
+        "etitle": "Smooth Lane Mode Changes",
+        "edescr": "Time to blend the steering when lane mode and laneless driving replace each other (x0.1 s).\n0: Off, steers exactly like v8.5\n5: 0.5 s (default)\nWorks below 60 km/h. It ends soon (0.2 to 0.5 s) with a turn signal, during lane changes and turns, when you steer yourself, and near the steering limit in sharp curves.\nLarger is smoother, but in curves the car can run a few cm further in or out. Applies within a second.",
+        "ctitle": "车道模式切换平滑",
+        "cdescr": "车道模式与无车道线模式互相切换时混合两种转向的时间（x0.1秒）。\n0: 关闭，与 v8.5 的转向完全相同\n5: 0.5秒（默认）\n仅在 60 km/h 以下工作。打转向灯、变道或转弯时、驾驶员转动方向盘时，以及急弯中接近转向极限时，会很快（0.2~0.5秒）结束。\n数值越大越平顺，但弯道中车辆可能向内或向外多偏几厘米。1秒内生效。",
+        "min": 0, "max": 7, "default": 5, "unit": 1,
+        "related": ["UseLaneLineSpeed", "UseLaneLineCurveSpeed"],
+    },
 ]
 
 # ---------------------------------------------------------------------------
 # 5. carstate.py patches (v4: v3 + 20m L/R rear_lane_change_blocks + LinkClass + 120m fork dedup)
 # ---------------------------------------------------------------------------
+# The Modern web page joins the lines of a description unless they start with "<number>: ": show where each one begins.
+for _item in PATCH_SETTING_PARAMS:
+    for _text in ("descr", "edescr", "cdescr"):
+        if not re.search(r"(?:^|\s)0:\s", _item[_text]):
+            _item[_text] = _item[_text].replace("\n", "\n· ")
+
 CARSTATE_OS_ANCHOR = "import math"
 CARSTATE_OS_ADD = "import os  # [IONIQ5N_IMPORT_OS]"
 
@@ -4388,7 +4613,7 @@ DISPATCHER_AFTER_GITPULL_NEW = '''      result = jobs.result_from_log(job, rc, u
               os.remove(_fb_st)
           except OSError:
             pass
-      if os.path.exists("/data/carrot_patch/apply_patch.py"):  # [IONIQ5N_V84_PATCH_RESULT]
+      if os.path.exists("/data/carrot_patch/apply_patch.py"):  # [IONIQ5N_V86_PATCH_RESULT]
         # The reset above removed the patch, so it has to go back in even when the update itself failed.
         jobs.append(job, "\\n$ re-applying Ioniq5N patch after git pull...\\n")
         patch_cmd = ["python3", "/data/carrot_patch/apply_patch.py", "--repo", repo_dir]
@@ -4451,6 +4676,241 @@ INDEX_BTN_NEW = INDEX_BTN_ANCHOR + """
 
 INDEX_SCRIPT_ANCHOR = "</body>"
 INDEX_SCRIPT_NEW = '  <script src="/js/patch_pull.js" defer></script>\n</body>'
+
+PATCH_WORKER_REL = "scripts/ioniq5n_patch_worker.sh"
+PATCH_WORKER_SH = r'''#!/usr/bin/env bash
+# [IONIQ5N_V86_WORKER] What the web pages cannot do for the Ioniq 5 N patch. launch_chffrplus.sh starts one per boot.
+#  - PatchCanPull = 1 ("get it now"): fetch the newest patch and install it. If it does not fit, the present one stays.
+#  - The updater of the Modern web page replaces the checkout: put the patch back in. If it does not fit the new version,
+#    go back to the version before. Installing that same version once more then keeps it, without the patch.
+#  - PatchCanCenterHint is a text and the Modern web page shows numbers only: mirror it in PatchCanCenterShown.
+#  - Keep a copy of the patch settings: one boot without the patch deletes them.
+# It ends by itself when rollback.sh has put an older patch in. No file of the checkout changes while the car is on. The copy is never deleted.
+set -u
+REPO=${1:-/data/openpilot} PATCH=/data/carrot_patch P=/data/params/d COPY=/data/carrot_patch_settings LOG=/data/carrot_patch_log.txt
+LOCK=${CARROT_REPO_LOCK_PATH:-/tmp/carrot_repo_update.lock}
+NATIVE=/dev/shm/carrot_web_native  # there while the Modern web page runs. The other page puts the patch back in by itself.
+KEYS=$REPO/openpilot/common/params_keys.h SELF=$REPO/scripts/ioniq5n_patch_worker.sh
+STAGE=${P%/*}/.tmp_ioniq5n_$$       # next to the settings folder, like Params: a file in the folder can be cleared as an unknown key
+export GIT_TERMINAL_PROMPT=0
+SHOWN='' REFUSED='' COMMIT='' BRANCH='' REPLY='' NAMES='' RESULT='' SKIPPED='' HOLD=0 GONE=0 TRIES=0
+
+say() { printf '%(%F %T)T %s\n' -1 "$*" >> "$LOG"; }
+value() { REPLY=''; [ -r "$P/$1" ] && read -r REPLY < "$P/$1"; }
+parked() { value IsOnroad; [ "$REPLY" = 0 ]; }
+publish() {  # name: move the complete staged file into the settings, or leave everything as it was
+  if sync "$STAGE" && [ -s "$STAGE" ] && mv -f "$STAGE" "$P/$1"; then return 0; fi
+  rm -f "$STAGE"
+  HOLD=$((SECONDS + 60))            # disk full: do not try again every 2 seconds
+  return 1
+}
+put() {
+  if printf '%s' "$2" > "$STAGE"; then chmod --reference="$P/PathOffset" "$STAGE" || true; else : > "$STAGE"; fi 2> /dev/null
+  publish "$1"
+}
+result() { RESULT=$1; put PatchCanPull "$1" && RESULT=''; }  # the main loop repeats what could not be written
+commit() {  # reads two small files, no process
+  local head=''
+  BRANCH='' COMMIT=''
+  read -r head < "$REPO/.git/HEAD" 2> /dev/null
+  case $head in
+    ref:*) BRANCH=${head#ref: }; [ ! -r "$REPO/.git/$BRANCH" ] || read -r COMMIT < "$REPO/.git/$BRANCH" ;;
+    *) COMMIT=$head ;;
+  esac
+  [ -n "$COMMIT" ] || COMMIT=$(git -C "$REPO" rev-parse -q --verify HEAD 2> /dev/null)  # a packed ref
+}
+
+run_patch() { timeout 120 python3 "$1" --repo "$REPO" "${@:2}" >> "$LOG" 2>&1; }
+complete() {  # every place of this patch is in the checkout, and the file that --ui-only leaves out
+  local out
+  [ -f "$SELF" ] && out=$(timeout 120 python3 "$1" --repo "$REPO" --check 2>&1) || return 1
+  ! grep -qE -- '-> applied|ERROR' <<< "$out" || return 1
+  SKIPPED=''
+  ! grep -q -- '-> skipped' <<< "$out" || SKIPPED=12  # this version starts no worker any more: say so
+}
+fits() { run_patch "$1" --check && run_patch "$1" && complete "$1"; }
+space() { [ "$(df -Pk "$REPO" | awk 'NR == 2 {print $4}')" -ge 100000 ]; }  # 100 MB, for the files of the patch and of git
+alone() {  # someone may be applying the patch by hand in a terminal
+  for _ in {1..60}; do pgrep -f 'apply_patch[.]py' > /dev/null || break; sleep 1; done
+}
+
+names() {  # the patch settings that this version knows; empty in a checkout without the patch
+  local text=''
+  [ ! -r "$KEYS" ] || text=$(< "$KEYS")      # read once: the first and the last key of the patch prove that it is complete
+  if [[ $text != *'"PatchCanAtcEnable"'* || $text != *'"PatchCanPull"'* ]]; then NAMES=''; return; fi
+  NAMES=$(grep -oE '^ *\{"(PatchCan[A-Za-z0-9]+|SteerRatioHighSpeedRate)"' <<< "$text" | grep -oE '[A-Za-z][A-Za-z0-9]+' | grep -vxE 'PatchCanPull|PatchCanCenterShown')
+}
+save_copy() {
+  local f k
+  [ -n "$NAMES" ] || return 0
+  mkdir -p "$COPY"
+  for k in $NAMES; do
+    if [ ! -s "$P/$k" ] || cmp -s "$P/$k" "$COPY/$k"; then continue; fi
+    if cp -p "$P/$k" "$COPY/.new" 2> /dev/null && cmp -s "$P/$k" "$COPY/.new"; then mv -f "$COPY/.new" "$COPY/$k"; else rm -f "$COPY/.new"; fi
+  done
+  for f in "$COPY"/*; do  # a setting that this version does not know any more
+    [ ! -e "$f" ] || grep -qx -- "${f##*/}" <<< "$NAMES" || rm -rf "$f"
+  done
+}
+restore_copy() {  # before the manager writes the defaults
+  local k
+  for k in $NAMES; do
+    if [ ! -s "$COPY/$k" ] || [ -e "$P/$k" ]; then continue; fi
+    if ! cp -p "$COPY/$k" "$STAGE" 2> /dev/null || ! cmp -s "$COPY/$k" "$STAGE"; then : > "$STAGE"; fi
+    publish "$k" || break
+    say "setting put back: $k"
+  done
+}
+
+mirror() {  # 0 nothing yet, 1..10 = 0..9 of 10 minutes measured, 11..31 = -10..+10 cm
+  local code=0
+  value PatchCanCenterHint
+  if [[ $REPLY =~ ^([+-]?)([0-9]|10)\ cm ]]; then code=$((21 + ${BASH_REMATCH[1]/+/}${BASH_REMATCH[2]}))
+  elif [[ $REPLY =~ ^([0-9])/10 ]]; then code=$((1 + BASH_REMATCH[1])); fi
+  value PatchCanCenterShown
+  if [ "$REPLY" != "$code" ]; then
+    if [ "$REPLY" = 0 ] && [ -n "$SHOWN" ] && [ "$SHOWN" = "$code" ]; then  # the user chose "measure anew"
+      put PatchCanCenterHint 0 || return
+      code=0
+    fi
+    [ "$REPLY" = "$code" ] || put PatchCanCenterShown "$code" || return
+  fi
+  SHOWN=$code
+}
+
+pull() {
+  local dir rc=11
+  parked || { result 7; return; }
+  put PatchCanPull 2 || return      # disk full: the request stays and is tried again later
+  say "== patch pull"
+  dir=$(mktemp -d) || { result 11; return; }
+  if ! timeout 180 git -C "$PATCH" fetch -q origin +main:refs/remotes/origin/main >> "$LOG" 2>&1; then rc=5
+  elif git -C "$PATCH" show origin/main:apply_patch.py > "$dir/new.py" 2>> "$LOG" && [ -s "$dir/new.py" ]; then
+    exec 7>> "$LOCK"
+    if ! space; then say "less than 100 MB free"
+    elif flock -w 30 7; then
+      alone
+      if ! cp "$PATCH/apply_patch.py" "$dir/old.py"; then :
+      elif cmp -s "$dir/new.py" "$dir/old.py" && complete "$dir/old.py"; then rc=4
+      elif ! parked; then rc=7
+      else
+        save_copy
+        run_patch "$dir/old.py" --revert
+        if fits "$dir/new.py" && git -C "$PATCH" reset -q --hard origin/main >> "$LOG" 2>&1; then rc=${SKIPPED:-3}
+        else
+          run_patch "$dir/new.py" --revert
+          fits "$dir/old.py" && rc=6
+        fi
+        names
+        sync
+      fi
+    fi
+    exec 7>&-
+  fi
+  rm -rf "$dir"
+  say "== result $rc"
+  result "$rc"
+}
+
+keep() {  # the checkout moved
+  local rc
+  parked || return 0                # the next rounds try again
+  exec 7>> "$LOCK"
+  if ! flock -w 900 7; then exec 7>&-; return; fi  # the updater holds it until the files are complete
+  alone
+  commit
+  if [ -e "$REPO/.git/carrot-update" ] || [ -z "$COMMIT" ] || ! parked; then exec 7>&-; return; fi
+  if ! grep -q '"PatchCanPull"' "$PATCH/apply_patch.py"; then  # rollback.sh put an older patch in: that is wanted, leave it alone
+    HEAD0=$COMMIT BRANCH0=$BRANCH TRIES=0
+    exec 7>&-
+    return
+  fi
+  if ! space; then
+    say "less than 100 MB free, the patch waits"
+    HOLD=$((SECONDS + 60))
+    exec 7>&-
+    return
+  fi
+  if [ "$COMMIT" != "$HEAD0" ]; then
+    save_copy
+    say "== the checkout moved from ${HEAD0:0:9} to ${COMMIT:0:9}"
+    if fits "$PATCH/apply_patch.py"; then rc=${SKIPPED:-8}
+    elif [ "$TRIES" -lt 5 ] && run_patch "$PATCH/apply_patch.py" --check; then  # it fits, only the writing failed: again in a minute
+      TRIES=$((TRIES + 1)) HOLD=$((SECONDS + 60))
+      exec 7>&-
+      return
+    elif [ "$BRANCH" = "$BRANCH0" ] && [ "$COMMIT" != "$REFUSED" ]; then
+      REFUSED=$COMMIT
+      git -C "$REPO" -c core.hooksPath=/dev/null reset -q --hard "$HEAD0" >> "$LOG" 2>&1 && fits "$PATCH/apply_patch.py" && rc=9 || rc=10
+      commit
+    else rc=10; fi
+    rm -f /data/scons_cache/.ioniq5n_fastboot_build_stamp /tmp/scons_cache/.ioniq5n_fastboot_build_stamp
+    sync
+    say "== result $rc"
+    result "$rc"
+  fi
+  HEAD0=$COMMIT BRANCH0=$BRANCH TRIES=0
+  exec 7>&-
+}
+
+older_patch() {  # rollback.sh is through: an older patch without this worker, and nobody is working on the checkout
+  local rc=1
+  exec 7>> "$LOCK"
+  if flock -n 7 && [ ! -e "$SELF" ] && [ ! -e "$REPO/.git/carrot-update" ] && ! pgrep -f 'apply_patch[.]py' > /dev/null; then
+    grep -q '"PatchCanPull"' "$KEYS" || ! grep -q '"PatchCanAtcEnable"' "$KEYS" || rc=0
+  fi
+  exec 7>&-
+  return "$rc"
+}
+
+main() {
+  exec 8>> /tmp/ioniq5n_patch_worker.lock
+  flock -n 8 || exit 0
+  [ -f "$PATCH/apply_patch.py" ] || exit 0
+  [ "$(stat -c %s "$LOG" 2> /dev/null || echo 0)" -lt 500000 ] || mv -f "$LOG" "$LOG.old"
+  rm -f "${P%/*}"/.tmp_ioniq5n_*
+  names
+  restore_copy
+  save_copy
+  value PatchCanPull
+  case $REPLY in 6 | 9 | 10 | 11) ;; 2) result 11 ;; *) [ "$REPLY" = 0 ] || result 0 ;; esac  # "done, reboot" ends with the boot
+  commit
+  HEAD0=$COMMIT BRANCH0=$BRANCH
+  while sleep 2 8>&-; do
+    if [ "$SECONDS" -ge "$HOLD" ]; then
+      mirror
+      if [ "$SECONDS" -ge "$HOLD" ]; then
+        value PatchCanPull
+        case $REPLY in
+          1) RESULT='' && pull ;;
+          2) result "${RESULT:-0}" ;;   # left over from a failed write, or chosen by the user
+          *) [ -z "$RESULT" ] || result "$RESULT" ;;
+        esac
+      fi
+    fi
+    commit
+    [ "$COMMIT" = "$HEAD0" ] || if [ ! -e "$NATIVE" ]; then HEAD0=$COMMIT BRANCH0=$BRANCH; elif [ "$SECONDS" -ge "$HOLD" ]; then keep; fi
+    if [ -e "$SELF" ]; then GONE=0
+    elif older_patch; then
+      GONE=$((GONE + 1))
+      if [ "$GONE" -ge 3 ]; then  # about 6 s
+        say "== an older patch is in the checkout, the worker ends"
+        exit 0
+      fi
+    else GONE=0; fi
+  done
+}
+main
+exit'''
+
+LAUNCH_WORKER_OLD = '''    start_carrot_web
+  )
+'''
+LAUNCH_WORKER_NEW = '''    start_carrot_web
+    # [IONIQ5N_V86_WORKER] patch pull and patch keeping for the Modern web page
+    [ ! -f "$DIR/scripts/ioniq5n_patch_worker.sh" ] || setsid nice -n 10 bash "$DIR/scripts/ioniq5n_patch_worker.sh" "$DIR" >> /tmp/ioniq5n_patch_worker.log 2>&1 < /dev/null &
+  )
+'''
 
 PATCH_PULL_JS = """// [IONIQ5N_CAN_ATC_NOO_PATCH] Separate Patch Git Pull UI button handler
 (function () {
@@ -4637,6 +5097,101 @@ CONTROLSD_CURV_HOLD_NEW = """    # [IONIQ5N_V81_CURV_HOLD] Hold the last curvatu
     curvature_limited = False
     if lat_inputs_ok and math.isfinite(new_desired_curvature):
       self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)"""
+
+CONTROLSD_FADE_CLASS_OLD = '''class Controls:
+  def __init__(self) -> None:
+'''
+CONTROLSD_FADE_CLASS_NEW = '''MODE_FADE_MAX_SPEED = 60.0 / 3.6        # m/s
+MODE_FADE_MAX_ACCEL = 0.9               # m/s^2, a larger difference (wrong lane line) goes away as fast as without a fade
+MODE_FADE_MAX_CURVATURE = 0.015         # 1/m, the same for low speeds
+MODE_FADE_MAX_COMMAND = 2.6             # m/s^2, no fade from here on: near the limit of the steering torque a late command costs room
+MODE_FADE_CANCEL_T = 0.2                # s, for the rest of a fade when it is not allowed any more
+
+
+class ModeFade:  # [IONIQ5N_V86_MODE_FADE]
+  """Lane mode and laneless driving want different curvatures. Keeps the difference at a change and lets it go to zero."""
+  def __init__(self):
+    self.frame, self.lane = -2, None
+    self.off = self.step = self.base = 0.0
+
+  def start(self, frame, lane, target, desired, seconds, tau, v_ego, allowed):
+    """Call before the smoothing with time constant tau. Returns the value that the smoothing continues from: without a fade the last command."""
+    if not (math.isfinite(target) and math.isfinite(desired)):
+      self.off = 0.0
+      return desired   # the frame is not counted, so there is no fade right after the gap
+    fresh, changed = frame - self.frame == 1, lane != self.lane
+    self.frame, self.lane = frame, lane
+    if not fresh or seconds <= 0.0 or (changed and not allowed):
+      self.off = 0.0
+    elif changed:
+      most = min(MODE_FADE_MAX_CURVATURE, MODE_FADE_MAX_ACCEL / max(v_ego, 5.0) ** 2)
+      self.off = min(max(desired - target, -most), most)
+      self.base = desired - self.off
+      self.step = abs(self.off) * DT_CTRL / max(seconds, 2.0 * tau)   # never steeper than the smoothing alone
+    elif self.off and not allowed:
+      self.step = max(self.step, abs(self.off) * DT_CTRL / max(MODE_FADE_CANCEL_T, 2.0 * tau))
+    return self.base if self.off else desired
+
+  def mix(self, smoothed):
+    """Call after the smoothing. Returns the new target."""
+    if not self.off:
+      return smoothed
+    self.base = smoothed
+    self.off = math.copysign(max(abs(self.off) - self.step, 0.0), self.off)
+    return smoothed + self.off
+
+  def limit(self, desired):
+    """Call when the command was limited: the smoothing must not run away from it."""
+    if self.off:
+      self.base = desired - self.off
+
+
+class Controls:
+  def __init__(self) -> None:
+'''
+CONTROLSD_FADE_INIT_OLD = '''    self.px_steering = ParallaxSteering()
+'''
+CONTROLSD_FADE_INIT_NEW = '''    self.mode_fade = ModeFade()  # [IONIQ5N_V86_MODE_FADE_INIT]
+    self.mode_fade_time = 0.0
+    self.px_steering = ParallaxSteering()
+'''
+CONTROLSD_FADE_READ_OLD = '''    if not CC.latActive:
+      new_desired_curvature = self.curvature
+    elif use_px_steering:
+'''
+CONTROLSD_FADE_READ_NEW = '''    if self.sm.frame % 50 == 0:  # [IONIQ5N_V86_MODE_FADE_PARAM] an old Params build does not know the key before the reboot
+      try:
+        self.mode_fade_time = min(max(self.params.get_int("PatchCanModeFade"), 0), 7) * 0.1
+      except Exception:
+        self.mode_fade_time = 0.0
+    mode_fade_ok = CS.vEgo < MODE_FADE_MAX_SPEED and abs(self.desired_curvature) * CS.vEgo ** 2 < MODE_FADE_MAX_COMMAND and \\
+                   not (CS.leftBlinker or CS.rightBlinker or CS.steeringPressed) and model_v2.meta.desire == log.Desire.none
+    if not CC.latActive:
+      new_desired_curvature = self.curvature
+    elif use_px_steering:
+'''
+CONTROLSD_FADE_USE_OLD = '''        curvature = get_lag_adjusted_curvature(self.CP, CS.vEgo, lat_plan.psis, lat_plan.curvatures, steer_actuator_delay + lat_smooth_seconds, lat_plan.distances)
+        new_desired_curvature = smooth_value(curvature, self.desired_curvature, lat_smooth_seconds)
+    else:
+      target_curvature = model_v2.action.desiredCurvature
+      laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
+      new_desired_curvature = smooth_value(target_curvature, self.desired_curvature, laneless_tau)
+'''
+CONTROLSD_FADE_USE_NEW = '''        curvature = get_lag_adjusted_curvature(self.CP, CS.vEgo, lat_plan.psis, lat_plan.curvatures, steer_actuator_delay + lat_smooth_seconds, lat_plan.distances)
+        fade_from = self.mode_fade.start(self.sm.frame, True, curvature, self.desired_curvature, self.mode_fade_time, lat_smooth_seconds, CS.vEgo, mode_fade_ok)  # [IONIQ5N_V86_MODE_FADE_USE]
+        new_desired_curvature = self.mode_fade.mix(smooth_value(curvature, fade_from, lat_smooth_seconds))
+    else:
+      target_curvature = model_v2.action.desiredCurvature
+      laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
+      fade_from = self.mode_fade.start(self.sm.frame, False, target_curvature, self.desired_curvature, self.mode_fade_time, laneless_tau, CS.vEgo, mode_fade_ok)
+      new_desired_curvature = self.mode_fade.mix(smooth_value(target_curvature, fade_from, laneless_tau))
+'''
+CONTROLSD_FADE_LIMIT_OLD = '''    actuators.curvature = float(self.desired_curvature)
+'''
+CONTROLSD_FADE_LIMIT_NEW = '''    if self.desired_curvature != new_desired_curvature:  # [IONIQ5N_V86_MODE_FADE_LIMIT] by the jerk, the acceleration or the curvature
+      self.mode_fade.limit(self.desired_curvature)
+    actuators.curvature = float(self.desired_curvature)
+'''
 
 LATTORQUE_INIT_ANCHOR = "    self.friction_default = self.torque_params.friction"
 LATTORQUE_INIT_ADD = "    self._tanh_fric_scale = 0.0  # [IONIQ5N_V77_TANH_INIT]"
@@ -4954,6 +5509,15 @@ def patch_carrot_settings_json(text: str) -> tuple[str, str]:
         params[:] = deduped_params
 
     by_name = {p.get("name"): idx for idx, p in enumerate(params) if p.get("name")}
+    renderer = params[by_name["CarrotUiRenderer"]] if "CarrotUiRenderer" in by_name else {}  # see patch_params_keys
+    if renderer.get("default") == 1:
+        renderer["default"] = 0
+        for field, old, new in (("title", "(1)", "(0)"), ("etitle", "(1)", "(0)"), ("ctitle", "(1)", "(0)"),
+                                ("descr", "(복구용)", "(기본)"), ("descr", "모던(기본)", "모던(패치 표시값 없음)"),
+                                ("edescr", "(recovery)", "(default)"), ("edescr", "Modern (default)", "Modern (without the values of the patch)"),
+                                ("cdescr", "（恢复用）", "（默认）"), ("cdescr", "现代（默认）", "现代（不显示补丁数值）")):
+            renderer[field] = renderer.get(field, "").replace(old, new)
+        changed = True
     for item in PATCH_SETTING_PARAMS:
         nm = item["name"]
         if nm not in by_name:
@@ -4978,13 +5542,17 @@ def patch_params_keys(text: str) -> tuple[str, str]:
     obsolete = ('"PatchCanCityTurnEnable"', '"PatchCanTurnMinAngle"', '"PatchCanDestStopEnable"', '"PatchCanNooForkMaxSpeed"', '"PatchCanSmoothSteerCurve"')
     lines = text.splitlines(keepends=True)
     kept = [ln for ln in lines if not any(k in ln for k in obsolete)]
-    if '"PatchCanHudFork"' not in text:  # the key list of an older patch: replace it as a whole
+    if '"PatchCanPull"' not in text:  # the key list of an older patch: replace it as a whole
         kept = [ln for ln in kept if ln.rstrip("\n") not in PARAMS_KEYS_ADD.split("\n")]
     pruned = len(kept) != len(lines)
     cur = "".join(kept)
-    out, st = insert_after(cur, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanHudFork"')
+    out, st = insert_after(cur, PARAMS_KEYS_ANCHOR, PARAMS_KEYS_ADD, '"PatchCanPull"')
     if pruned and st == "already":
         st = "applied"
+    # The Modern road screen does not show the patch: "reset settings" must not switch it on.
+    renderer = '{"CarrotUiRenderer", {PERSISTENT, INT, "1"}}'
+    if renderer in out:
+        out, st = out.replace(renderer, renderer.replace('"1"', '"0"')), "applied"
     return out, st
 
 
@@ -5017,7 +5585,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             repo / "openpilot/selfdrive/carrot/server/features/tools/dispatcher.py",
             [
                 ("dispatcher:repo_lock", lambda t: replace_once(t, DISPATCHER_LOCK_OLD, DISPATCHER_LOCK_NEW, "[IONIQ5N_REPO_LOCK]")),
-                ("dispatcher:patch_git_pull", lambda t: replace_once(t, DISPATCHER_AFTER_GITPULL_ANCHOR, DISPATCHER_AFTER_GITPULL_NEW, "[IONIQ5N_V84_PATCH_RESULT]")),
+                ("dispatcher:patch_git_pull", lambda t: replace_once(t, DISPATCHER_AFTER_GITPULL_ANCHOR, DISPATCHER_AFTER_GITPULL_NEW, "[IONIQ5N_V86_PATCH_RESULT]")),
             ],
         ),
         (
@@ -5049,11 +5617,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             ),
             (
                 repo / "openpilot/common/params_keys.h",
-                [("params_keys:PatchCan*(30)+HS_SR", patch_params_keys)],
+                [("params_keys:PatchCan*(33)+HS_SR", patch_params_keys)],
             ),
             (
                 repo / "openpilot/selfdrive/carrot_settings.json",
-                [("settings_json:PATCH_EXP(30)", patch_carrot_settings_json)],
+                [("settings_json:PATCH_EXP(31 shown)", patch_carrot_settings_json)],
             ),
             (
                 repo / "opendbc_repo/opendbc/car/hyundai/carstate.py",
@@ -5213,6 +5781,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("controlsd:high_speed_sr", lambda t: replace_once(t, CONTROLSD_SR_OLD, CONTROLSD_SR_NEW, "[IONIQ5N_V47_CONTROLSD_SR]")),
                     ("controlsd:lat_inputs", lambda t: replace_once(t, CONTROLSD_LAT_INPUTS_OLD, CONTROLSD_LAT_INPUTS_NEW, "[IONIQ5N_V81_LAT_INPUTS]")),
                     ("controlsd:curv_hold", lambda t: replace_once(t, CONTROLSD_CURV_HOLD_OLD, CONTROLSD_CURV_HOLD_NEW, "[IONIQ5N_V81_CURV_HOLD]")),
+                    ("controlsd:fade_class", lambda t: replace_once(t, CONTROLSD_FADE_CLASS_OLD, CONTROLSD_FADE_CLASS_NEW, "class ModeFade:  # [IONIQ5N_V86_MODE_FADE]")),
+                    ("controlsd:fade_init", lambda t: replace_once(t, CONTROLSD_FADE_INIT_OLD, CONTROLSD_FADE_INIT_NEW, "[IONIQ5N_V86_MODE_FADE_INIT]")),
+                    ("controlsd:fade_param", lambda t: replace_once(t, CONTROLSD_FADE_READ_OLD, CONTROLSD_FADE_READ_NEW, "[IONIQ5N_V86_MODE_FADE_PARAM]")),
+                    ("controlsd:fade_use", lambda t: replace_once(t, CONTROLSD_FADE_USE_OLD, CONTROLSD_FADE_USE_NEW, "[IONIQ5N_V86_MODE_FADE_USE]")),
+                    ("controlsd:fade_limit", lambda t: replace_once(t, CONTROLSD_FADE_LIMIT_OLD, CONTROLSD_FADE_LIMIT_NEW, "[IONIQ5N_V86_MODE_FADE_LIMIT]")),
                 ],
             ),
             (
@@ -5275,6 +5848,8 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                     ("launch:fastboot_pydeps_wrt", lambda t: replace_once(t, LAUNCH_PYDEPS_END_OLD, LAUNCH_PYDEPS_END_NEW, "[IONIQ5N_V76_FASTBOOT_PYDEPS_WRITE]")),
                     ("launch:fastboot_native_chk", lambda t: replace_once(t, LAUNCH_NATIVE_OLD, LAUNCH_NATIVE_NEW, "[IONIQ5N_V76_FASTBOOT_NATIVE]")),
                     ("launch:fastboot_build_skip", lambda t: replace_once(t, LAUNCH_BUILD_OLD, LAUNCH_BUILD_NEW, "[IONIQ5N_V76_FASTBOOT_BUILD]")),
+                    ("launch:patch_worker", lambda t: replace_once(t, LAUNCH_WORKER_OLD, LAUNCH_WORKER_NEW, "[IONIQ5N_V86_WORKER]")
+                     if LAUNCH_WORKER_OLD in t or "[IONIQ5N_V86_WORKER]" in t else (t, "skipped")),  # the driving code does not depend on it
                 ],
             ),
         ])
@@ -5311,6 +5886,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 display_path = repo / PATCH_DISPLAY_REL
                 display_path.write_text(PATCH_DISPLAY_PY, encoding="utf-8", newline="\n")
                 py_compile.compile(str(display_path), doraise=True)
+                worker_path = repo / PATCH_WORKER_REL
+                worker_path.parent.mkdir(exist_ok=True)  # deploy.sh tries the patch on a tree with the patched files only
+                if worker_path.exists():
+                    worker_path.unlink()  # a running copy keeps its own file
+                worker_path.write_text(PATCH_WORKER_SH, encoding="utf-8", newline="\n")
                 prebuilt = repo / "prebuilt"
                 if prebuilt.exists():
                     prebuilt.unlink()
@@ -5348,7 +5928,7 @@ def main() -> int:
         existing = [rel for rel in (*PATCHED_REL_FILES, *REVERT_EXTRA_REL_FILES) if (repo / rel).exists()]
         if existing:
             subprocess.run(["git", "checkout", "--", *existing], cwd=str(repo), check=True)
-        for rel in (PATCH_PULL_REL, PATCH_DISPLAY_REL):
+        for rel in (PATCH_PULL_REL, PATCH_DISPLAY_REL, PATCH_WORKER_REL):
             if (repo / rel).exists():
                 (repo / rel).unlink()
         if repo.resolve() == Path("/data/openpilot").resolve():
